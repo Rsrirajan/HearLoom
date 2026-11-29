@@ -428,10 +428,10 @@ export async function generatePodcastScript(params: {
   } else {
     const charBudget =
       params.settings.durationPreset === "quick"
-        ? 11_500
+        ? 6_500
         : params.settings.durationPreset === "standard"
-          ? 16_500
-          : 22_000;
+          ? 14_000
+          : 20_000;
     groundedSourceMaterial = budgetWindowsProportionally(windows, charBudget);
   }
 
@@ -462,10 +462,10 @@ Write like two articulate human podcasters having a real conversation — vary s
 
   const maxCompletionTokens =
     params.settings.durationPreset === "quick"
-      ? 1800
+      ? 1150
       : params.settings.durationPreset === "standard"
-        ? 3000
-        : 4096;
+        ? 2600
+        : 3800;
 
   const systemPrompt = `You are an objective documentary podcast scriptwriter for Hearloom, a neutral document-to-audio platform.
 The user has uploaded their own private reading material and requested an analytical audio briefing of what the text contains.

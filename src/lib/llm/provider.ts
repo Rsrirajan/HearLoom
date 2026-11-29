@@ -92,6 +92,7 @@ export class OpenAICompatibleLLMProvider implements LLMProvider {
         model: cfg.llmModel,
         messages,
         temperature: options.temperature ?? 0.4,
+        stream: true,
       };
       if (options.maxTokens) {
         body.max_tokens = options.maxTokens;
@@ -109,59 +110,98 @@ export class OpenAICompatibleLLMProvider implements LLMProvider {
       jsonMode: Boolean(options.jsonMode),
     });
 
-    const executeFetch = async (includeJsonFormat: boolean): Promise<Response> => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 180_000);
-      try {
-        return await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${cfg.llmApiKey}`,
-          },
-          body: JSON.stringify(buildBody(includeJsonFormat)),
-          signal: controller.signal,
-        });
-      } catch (err) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 300_000);
+
+    try {
+      const executeFetch = async (includeJsonFormat: boolean): Promise<Response> => {
+        try {
+          return await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${cfg.llmApiKey}`,
+            },
+            body: JSON.stringify(buildBody(includeJsonFormat)),
+            signal: controller.signal,
+          });
+        } catch (err) {
+          throw new LLMConfigurationError(
+            `Unable to connect to configured LLM endpoint (${endpoint}): ${err instanceof Error ? err.message : String(err)}`,
+            "LLM_UNREACHABLE",
+            502
+          );
+        }
+      };
+
+      let res = await executeFetch(Boolean(options.jsonMode));
+
+      // Graceful retry if an older OpenAI-compatible server does not support response_format
+      if (!res.ok && options.jsonMode && res.status === 400) {
+        res = await executeFetch(false);
+      }
+
+      if (!res.ok) {
+        const errSnippet = (await res.text().catch(() => "")).slice(0, 300);
         throw new LLMConfigurationError(
-          `Unable to connect to configured LLM endpoint (${endpoint}): ${err instanceof Error ? err.message : String(err)}`,
-          "LLM_UNREACHABLE",
+          `LLM endpoint returned HTTP ${res.status}: ${errSnippet || res.statusText}`,
+          "LLM_REQUEST_FAILED",
+          res.status === 401 || res.status === 403 ? 401 : 502
+        );
+      }
+
+      const contentType = res.headers.get("content-type") ?? "";
+      let content = "";
+
+      if (contentType.includes("text/event-stream") && res.body) {
+        const decoder = new TextDecoder();
+        const reader = res.body.getReader();
+        let sseBuffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+          const lines = sseBuffer.split(/\r?\n/);
+          sseBuffer = lines.pop() ?? "";
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith("data:")) continue;
+            const payload = trimmed.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            try {
+              const chunk = JSON.parse(payload) as {
+                choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+              };
+              const piece =
+                chunk?.choices?.[0]?.delta?.content ??
+                chunk?.choices?.[0]?.message?.content ??
+                "";
+              content += piece;
+            } catch {
+              // skip non-JSON keepalive comments
+            }
+          }
+        }
+        content = content.trim();
+      } else {
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        content = data?.choices?.[0]?.message?.content?.trim() ?? "";
+      }
+
+      if (!content) {
+        throw new LLMConfigurationError(
+          "LLM response contained empty message content.",
+          "LLM_EMPTY_RESPONSE",
           502
         );
-      } finally {
-        clearTimeout(timer);
       }
-    };
 
-    let res = await executeFetch(Boolean(options.jsonMode));
-
-    // Graceful retry if an older OpenAI-compatible server does not support response_format
-    if (!res.ok && options.jsonMode && res.status === 400) {
-      res = await executeFetch(false);
+      return content;
+    } finally {
+      clearTimeout(timer);
     }
-
-    if (!res.ok) {
-      const errSnippet = (await res.text().catch(() => "")).slice(0, 300);
-      throw new LLMConfigurationError(
-        `LLM endpoint returned HTTP ${res.status}: ${errSnippet || res.statusText}`,
-        "LLM_REQUEST_FAILED",
-        res.status === 401 || res.status === 403 ? 401 : 502
-      );
-    }
-
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = data?.choices?.[0]?.message?.content?.trim();
-    if (!content) {
-      throw new LLMConfigurationError(
-        "LLM response contained empty message content.",
-        "LLM_EMPTY_RESPONSE",
-        502
-      );
-    }
-
-    return content;
   }
 }
 
