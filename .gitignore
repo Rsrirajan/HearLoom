@@ -1,0 +1,36 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# python venv & caches
+services/tts/.venv
+services/tts/__pycache__
+**/__pycache__/
+*.pyc
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# local env files
+.env*.local
+.env
+
+# ephemeral test/runtime artifacts
+/tmp-hearloom
+/.hearloom-tmp
+*.tsbuildinfo
+next-env.d.ts

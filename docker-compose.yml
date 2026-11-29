@@ -1,0 +1,51 @@
+services:
+  tts:
+    build:
+      context: ./services/tts
+      dockerfile: Dockerfile
+    container_name: hearloom-tts
+    ports:
+      - "8001:8001"
+    environment:
+      - TTS_DEVICE=${TTS_DEVICE:-auto}
+      - TTS_PREWARM=false
+    volumes:
+      - huggingface-cache:/root/.cache/huggingface
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: hearloom-web
+    ports:
+      - "3000:3000"
+    depends_on:
+      - tts
+    environment:
+      - TTS_SERVICE_URL=http://tts:8001
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-}
+      - TIKA_SERVER_URL=${TIKA_SERVER_URL:-}
+      - TEMP_STORAGE_DIR=/tmp/hearloom-ephemeral
+      - TEMP_FILE_TTL_MINUTES=${TEMP_FILE_TTL_MINUTES:-60}
+      - MAX_UPLOAD_FILE_BYTES=${MAX_UPLOAD_FILE_BYTES:-52428800}
+      - MAX_DOCUMENT_PAGES=${MAX_DOCUMENT_PAGES:-300}
+      - MAX_EXTRACTED_CHARS=${MAX_EXTRACTED_CHARS:-750000}
+      - MAX_PODCAST_DURATION_MINUTES=${MAX_PODCAST_DURATION_MINUTES:-35}
+      - MAX_DAILY_GENERATIONS=${MAX_DAILY_GENERATIONS:-50}
+      - MAX_CONCURRENT_JOBS=${MAX_CONCURRENT_JOBS:-3}
+    restart: unless-stopped
+
+  # Optional broad-format extraction fallback (enable via: docker compose --profile tika up)
+  tika:
+    image: apache/tika:latest
+    container_name: hearloom-tika
+    profiles: ["tika"]
+    ports:
+      - "9998:9998"
+    restart: unless-stopped
+
+volumes:
+  huggingface-cache:

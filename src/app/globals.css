@@ -1,0 +1,113 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 252 84% 58%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 23% 96%;
+    --secondary-foreground: 222 47% 15%;
+    --muted: 220 20% 96%;
+    --muted-foreground: 220 13% 43%;
+    --accent: 252 100% 97%;
+    --accent-foreground: 252 75% 46%;
+    --destructive: 0 78% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 16% 89%;
+    --input: 220 16% 87%;
+    --ring: 252 84% 58%;
+    --radius: 0.85rem;
+  }
+
+  .dark {
+    --background: 225 40% 7%;
+    --foreground: 215 28% 95%;
+    --card: 224 35% 10%;
+    --card-foreground: 215 28% 95%;
+    --popover: 224 38% 10%;
+    --popover-foreground: 215 28% 95%;
+    --primary: 255 86% 67%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 223 28% 15%;
+    --secondary-foreground: 215 25% 92%;
+    --muted: 223 26% 14%;
+    --muted-foreground: 218 16% 66%;
+    --accent: 255 40% 18%;
+    --accent-foreground: 255 90% 85%;
+    --destructive: 0 68% 54%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 223 24% 18%;
+    --input: 223 24% 18%;
+    --ring: 255 86% 67%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-background text-foreground antialiased selection:bg-primary/15 selection:text-foreground;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+.font-editorial {
+  font-family: "Iowan Old Style", "Palatino Linotype", "Georgia", "Times New Roman", serif;
+}
+
+/* Soft Cluely-inspired airy sky/lavender atmospheric horizon on crisp white */
+.hero-atmosphere {
+  background:
+    radial-gradient(ellipse 85% 65% at 50% -10%, rgba(124, 92, 255, 0.16) 0%, rgba(165, 198, 255, 0.14) 38%, rgba(255, 255, 255, 0) 76%),
+    linear-gradient(180deg, #f8faff 0%, #ffffff 68%);
+}
+
+.dark .hero-atmosphere {
+  background:
+    radial-gradient(ellipse 85% 65% at 50% -10%, rgba(124, 92, 255, 0.22) 0%, rgba(15, 23, 42, 0) 72%),
+    hsl(var(--background));
+}
+
+@keyframes eqBounce {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-eq-bar {
+  transform-origin: bottom;
+  animation: eqBounce 0.9s ease-in-out infinite;
+}
+
+/* Clean custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.45);
+}
