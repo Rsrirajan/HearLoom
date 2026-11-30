@@ -19,23 +19,35 @@ interface SectionWindow {
   content: string;
 }
 
+interface RawLLMLine {
+  speakerId?: string;
+  speaker?: string;
+  host?: string;
+  role?: string;
+  text?: string;
+  dialogue?: string;
+  content?: string;
+  line?: string;
+  sourceReferences?: string[];
+}
+
 interface RawLLMChapter {
   title?: string;
+  heading?: string;
+  chapter?: string;
   summary?: string;
   sourceReferences?: string[];
-  lines?: Array<{
-    speakerId?: string;
-    speaker?: string;
-    text?: string;
-    dialogue?: string;
-    sourceReferences?: string[];
-  }>;
+  lines?: RawLLMLine[];
+  dialogue?: RawLLMLine[];
+  turns?: RawLLMLine[];
+  script?: RawLLMLine[];
 }
 
 interface RawLLMScript {
   title?: string;
+  episodeTitle?: string;
   subtitle?: string;
-  refused?: boolean;
+  summary?: string;
   chapters?: RawLLMChapter[];
 }
 
@@ -56,10 +68,8 @@ function isExplicitModelRefusal(raw: string): boolean {
   return MODEL_REFUSAL_PATTERNS.some((re) => re.test(trimmed));
 }
 
-function tryRepairJson(candidate: string): string {
-  let s = candidate.replace(/,\s*([}\]])/g, "$1").trim();
-
-  // Track open '{' and '[' in exact LIFO stack order so truncated outputs close validly
+function closeOpenJsonDelimiters(fragment: string): string {
+  let s = fragment.replace(/,\s*([}\]])/g, "$1").trim();
   const closeStack: string[] = [];
   let inString = false;
   let escaped = false;
@@ -88,7 +98,6 @@ function tryRepairJson(candidate: string): string {
   }
 
   if (inString) s += '"';
-  // Strip any dangling colon or comma right before closing
   s = s.replace(/[:,]\s*$/, "");
   while (closeStack.length > 0) {
     s += closeStack.pop();
@@ -97,10 +106,99 @@ function tryRepairJson(candidate: string): string {
 }
 
 /**
- * Resiliently parses an LLM script response:
- * 1. Detects explicit model-weight safety refusals and surfaces an actionable message.
- * 2. Parses strict JSON or repaired JSON (handling code fences, trailing commas, minor truncation).
- * 3. Falls back to parsing plain "Host A: ... / Host B: ..." dialogue if a local 3B model skipped JSON formatting.
+ * Repairs truncated or slightly malformed JSON, including cases where max_tokens
+ * cuts off mid-key or right after a colon (by rewinding to the last complete '}' object).
+ */
+export function tryRepairJsonToObject(candidate: string): Record<string, unknown> | null {
+  const directClosed = closeOpenJsonDelimiters(candidate);
+  try {
+    return JSON.parse(directClosed) as Record<string, unknown>;
+  } catch {
+    // Rewind to the last completed '}' up to 6 times so mid-key/mid-property cutoffs recover cleanly
+    let cursor = candidate.lastIndexOf("}");
+    for (let tries = 0; tries < 6 && cursor > 10; tries += 1) {
+      const sliced = candidate.slice(0, cursor + 1);
+      const repaired = closeOpenJsonDelimiters(sliced);
+      try {
+        return JSON.parse(repaired) as Record<string, unknown>;
+      } catch {
+        cursor = candidate.lastIndexOf("}", cursor - 1);
+      }
+    }
+    return null;
+  }
+}
+
+function extractLinesArray(rawObj: Record<string, unknown>): RawLLMLine[] | null {
+  for (const key of ["lines", "dialogue", "turns", "script", "conversation", "messages"]) {
+    const val = rawObj[key];
+    if (Array.isArray(val) && val.length > 0) {
+      return val as RawLLMLine[];
+    }
+  }
+  return null;
+}
+
+function normalizeParsedJsonToScript(obj: Record<string, unknown>): RawLLMScript | null {
+  const title =
+    (typeof obj.title === "string" && obj.title) ||
+    (typeof obj.episodeTitle === "string" && obj.episodeTitle) ||
+    (typeof obj.episode_title === "string" && obj.episode_title) ||
+    undefined;
+
+  const subtitle =
+    (typeof obj.subtitle === "string" && obj.subtitle) ||
+    (typeof obj.summary === "string" && obj.summary) ||
+    (typeof obj.description === "string" && obj.description) ||
+    undefined;
+
+  for (const chapKey of ["chapters", "sections", "segments", "episodes", "parts"]) {
+    const rawChaps = obj[chapKey];
+    if (Array.isArray(rawChaps) && rawChaps.length > 0) {
+      const normalizedChaps: RawLLMChapter[] = [];
+      for (const c of rawChaps) {
+        if (!c || typeof c !== "object") continue;
+        const cRec = c as Record<string, unknown>;
+        const lines = extractLinesArray(cRec);
+        if (lines && lines.length > 0) {
+          normalizedChaps.push({
+            title: String(cRec.title ?? cRec.heading ?? cRec.chapter ?? "Section"),
+            summary: typeof cRec.summary === "string" ? cRec.summary : "",
+            sourceReferences: Array.isArray(cRec.sourceReferences)
+              ? cRec.sourceReferences.map(String)
+              : [],
+            lines,
+          });
+        }
+      }
+      if (normalizedChaps.length > 0) {
+        return { title, subtitle, chapters: normalizedChaps };
+      }
+    }
+  }
+
+  // Handle flat {"dialogue": [...]} or {"lines": [...]} or {"script": [...]} shape from 3B local models
+  const topLines = extractLinesArray(obj);
+  if (topLines && topLines.length > 0) {
+    return {
+      title,
+      subtitle,
+      chapters: [
+        {
+          title: title || "Episode Briefing",
+          summary: subtitle || "Conversational walkthrough of your uploaded document.",
+          lines: topLines,
+        },
+      ],
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Resiliently parses an LLM script response across strict JSON, truncated JSON,
+ * alternative 3B-model JSON schemas, plain dialogue lines, and explicit model refusals.
  */
 export function parseResilientScriptOutput(
   raw: string,
@@ -111,7 +209,7 @@ export function parseResilientScriptOutput(
 
   if (isExplicitModelRefusal(trimmed)) {
     throw new Error(
-      `Your configured LLM (${modelLabel || "Podcast Model"}) declined to generate a podcast on this topic due to its own built-in model guardrails — not Hearloom. Switch to "Mode 1: Verbatim Document Reading" above to listen word-for-word with zero AI filtering, or configure an uncensored local Ollama model (e.g., 'ollama pull dolphin-llama3' and set LLM_MODEL=dolphin-llama3 in .env.local).`
+      `Your configured LLM (${modelLabel || "Podcast Model"}) declined to generate a podcast on this topic due to its own built-in model guardrails — not Hearloom. Switch to "Mode 1: Verbatim Document Reading" above to listen word-for-word with zero AI filtering, or use an uncensored local Ollama model (e.g., 'ollama pull dolphin-llama3' and set LLM_MODEL=dolphin-llama3 in .env.local).`
     );
   }
 
@@ -126,49 +224,37 @@ export function parseResilientScriptOutput(
         ? candidate.slice(firstBrace, lastBrace + 1)
         : candidate.slice(firstBrace);
 
-    for (const attempt of [slice, tryRepairJson(slice)]) {
-      try {
-        const obj = JSON.parse(attempt) as RawLLMScript & Record<string, unknown>;
-        // Check if the model returned a refusal inside JSON (e.g. {"error": "I cannot..."})
-        const errStr = String(obj.error ?? obj.refusal ?? obj.message ?? "");
-        if (errStr && isExplicitModelRefusal(errStr)) {
-          throw new Error(
-            `Your configured LLM (${modelLabel || "Podcast Model"}) declined to adapt this topic due to its own built-in model weights. Switch to "Mode 1: Verbatim Document Reading" to listen word-for-word with zero AI filtering, or use an uncensored local Ollama model (e.g., dolphin-llama3).`
-          );
-        }
-        if (Array.isArray(obj.chapters) && obj.chapters.length > 0) {
-          return obj;
-        }
-        // Handle flat {"lines": [...]} shape from small local models
-        if (Array.isArray(obj.lines) && obj.lines.length > 0) {
-          return {
-            title: typeof obj.title === "string" ? obj.title : undefined,
-            subtitle: typeof obj.subtitle === "string" ? obj.subtitle : undefined,
-            chapters: [
-              {
-                title: typeof obj.title === "string" ? obj.title : "Episode Discussion",
-                summary: "Key takeaways from your document.",
-                lines: obj.lines as RawLLMChapter["lines"],
-              },
-            ],
-          };
-        }
-      } catch (e) {
-        if (e instanceof Error && e.message.includes("built-in model")) {
-          throw e;
-        }
+    let parsedObj: Record<string, unknown> | null = null;
+    try {
+      parsedObj = JSON.parse(slice) as Record<string, unknown>;
+    } catch {
+      parsedObj = tryRepairJsonToObject(candidate.slice(firstBrace));
+    }
+
+    if (parsedObj) {
+      const errStr = String(
+        parsedObj.error ?? parsedObj.refusal ?? parsedObj.message ?? parsedObj.response ?? ""
+      );
+      if (errStr && isExplicitModelRefusal(errStr)) {
+        throw new Error(
+          `Your configured LLM (${modelLabel || "Podcast Model"}) declined to adapt this topic due to its own built-in model weights — not Hearloom. Switch to "Mode 1: Verbatim Document Reading" to listen word-for-word with zero AI filtering, or use an uncensored local Ollama model (e.g., 'ollama pull dolphin-llama3').`
+        );
+      }
+
+      const normalized = normalizeParsedJsonToScript(parsedObj);
+      if (normalized) {
+        return normalized;
       }
     }
   }
 
-  // Fallback: parse plain markdown/script dialogue lines ("Maya: ...", "Host A: ...")
-  const hostAName = hosts[0]?.name?.toLowerCase() ?? "maya";
+  // Fallback: parse plain markdown/script dialogue lines ("Ava: ...", "Host A: ...")
   const hostBName = hosts[1]?.name?.toLowerCase() ?? "liam";
-  const fallbackLines: NonNullable<RawLLMChapter["lines"]> = [];
+  const fallbackLines: RawLLMLine[] = [];
 
   for (const rawLine of trimmed.split(/\r?\n/)) {
     const clean = rawLine.replace(/\*\*/g, "").replace(/^\s*[-•*]\s+/, "").trim();
-    const m = /^([A-Za-z0-9_ ]{2,22}):\s+(.+)$/.exec(clean);
+    const m = /^([A-Za-z0-9_ ]{2,25}):\s+(.+)$/.exec(clean);
     if (!m) continue;
     const label = m[1].trim().toLowerCase();
     const text = m[2].trim();
@@ -203,106 +289,128 @@ export function parseResilientScriptOutput(
 }
 
 /**
- * Splits canonical documents into logical section windows preserving document names,
- * section headings, and exact page numbers so zero sections are silently skipped.
+ * Packs canonical document blocks into cohesive macro-windows (~8,000–12,000 chars each)
+ * instead of spawning hundreds of tiny micro-windows on documents with many headings
+ * (e.g., a 34-page PDF with 170 subheadings becomes ~5 clean macro-windows).
  */
 export function buildSourceWindows(
   documents: CanonicalDocument[],
-  maxWindowChars = 14_000
+  targetWindowChars = 10_000
 ): SectionWindow[] {
   const sorted = [...documents].sort((a, b) => a.orderInProject - b.orderInProject);
   const windows: SectionWindow[] = [];
 
   for (const doc of sorted) {
-    const blockMap = new Map(doc.blocks.map((b) => [b.id, b]));
-    const sections =
-      doc.sections.length > 0
-        ? doc.sections
-        : [
-            {
-              id: `${doc.id}-sec`,
-              title: doc.filename,
-              orderIndex: 0,
-              startPage: 1,
-              endPage: Math.max(1, doc.stats.totalPages),
-              blockIds: doc.blocks.map((b) => b.id),
-              charCount: doc.stats.totalCharCount,
-            },
-          ];
+    let bufferText = "";
+    let startPage = 1;
+    let endPage = 1;
+    const headingsInWindow: string[] = [];
 
-    for (const sec of sections) {
-      let currentText = "";
-      let startPage = sec.startPage;
-      let endPage = sec.startPage;
+    const flushWindow = () => {
+      if (!bufferText.trim()) return;
+      const summaryHeading =
+        headingsInWindow.length === 0
+          ? doc.filename
+          : headingsInWindow.length <= 2
+            ? headingsInWindow.join(" / ")
+            : `${headingsInWindow[0]} … ${headingsInWindow[headingsInWindow.length - 1]}`;
 
-      const flushWindow = (partSuffix?: string) => {
-        if (!currentText.trim()) return;
-        windows.push({
-          windowIndex: windows.length + 1,
-          documentName: doc.filename,
-          sectionTitle: partSuffix ? `${sec.title} (${partSuffix})` : sec.title,
-          pageRange:
-            startPage === endPage ? `p. ${startPage}` : `pp. ${startPage}–${endPage}`,
-          content: currentText.trim(),
-        });
-        currentText = "";
-      };
+      windows.push({
+        windowIndex: windows.length + 1,
+        documentName: doc.filename,
+        sectionTitle: summaryHeading.slice(0, 110),
+        pageRange:
+          startPage === endPage ? `p. ${startPage}` : `pp. ${startPage}–${endPage}`,
+        content: bufferText.trim(),
+      });
+      bufferText = "";
+      headingsInWindow.length = 0;
+    };
 
-      let part = 1;
-      for (const blkId of sec.blockIds) {
-        const blk = blockMap.get(blkId);
-        if (!blk || !blk.text.trim()) continue;
-        const annotated = `[p.${blk.pageNumber}] ${blk.text}`;
-        if (currentText.length + annotated.length + 2 > maxWindowChars && currentText.length > 0) {
-          flushWindow(`Part ${part}`);
-          part += 1;
-          startPage = blk.pageNumber;
-        }
-        endPage = Math.max(endPage, blk.pageNumber);
-        currentText = currentText ? `${currentText}\n\n${annotated}` : annotated;
+    for (const blk of doc.blocks) {
+      const txt = blk.text.trim();
+      if (!txt) continue;
+
+      const formatted =
+        blk.type === "heading"
+          ? `\n## [p.${blk.pageNumber}] ${txt}`
+          : `[p.${blk.pageNumber}] ${txt}`;
+
+      if (bufferText.length > 0 && bufferText.length + formatted.length > targetWindowChars) {
+        flushWindow();
+        startPage = blk.pageNumber;
       }
 
-      flushWindow(part > 1 ? `Part ${part}` : undefined);
+      if (!bufferText) {
+        startPage = blk.pageNumber;
+      }
+      endPage = Math.max(endPage, blk.pageNumber);
+      if (blk.type === "heading") {
+        headingsInWindow.push(txt);
+      }
+      bufferText = bufferText ? `${bufferText}\n${formatted}` : formatted.trimStart();
     }
+
+    flushWindow();
   }
 
   return windows;
 }
 
 /**
- * Proportionally budgets source text across ALL windows so that every section is
- * represented without overflowing local model context windows (e.g. Ollama 4k–8k default).
+ * Enforces a strict total character ceiling (`<= maxTotalChars` INCLUDING headers)
+ * while sampling proportionally from every macro-window so that:
+ * 1. Every part of a 34-page or 100-page document is represented, AND
+ * 2. The prompt NEVER overflows a local 4,096-token Ollama context window and wipes out the system prompt.
  */
-function budgetWindowsProportionally(
+export function budgetWindowsProportionally(
   windows: SectionWindow[],
   maxTotalChars: number
 ): string {
-  const rawJoined = windows.map(
+  if (windows.length === 0) return "";
+
+  const fullBlocks = windows.map(
     (win) =>
-      `=== SECTION ${win.windowIndex}/${windows.length} | Document: "${win.documentName}" | Section: "${win.sectionTitle}" (${win.pageRange}) ===\n${win.content}`
+      `=== PART ${win.windowIndex}/${windows.length} (${win.documentName}, ${win.pageRange}: ${win.sectionTitle}) ===\n${win.content}`
   );
-  const currentTotal = rawJoined.reduce((s, item) => s + item.length, 0);
-  if (currentTotal <= maxTotalChars) {
-    return rawJoined.join("\n\n");
+  const fullJoined = fullBlocks.join("\n\n");
+  if (fullJoined.length <= maxTotalChars) {
+    return fullJoined;
   }
 
+  // Cap at 8 representative macro-parts if there are dozens of windows
+  const selectedWindows =
+    windows.length <= 8
+      ? windows
+      : Array.from({ length: 8 }, (_, i) => {
+          const idx = Math.min(
+            windows.length - 1,
+            Math.round((i * (windows.length - 1)) / 7)
+          );
+          return windows[idx];
+        });
+
+  const headerOverheadPerWin = 120;
+  const usableContentBudget = Math.max(
+    1200,
+    maxTotalChars - selectedWindows.length * headerOverheadPerWin
+  );
   const perWindowBudget = Math.max(
-    900,
-    Math.floor(maxTotalChars / Math.max(1, windows.length))
+    250,
+    Math.floor(usableContentBudget / selectedWindows.length)
   );
 
-  return windows
-    .map((win) => {
-      const header = `=== SECTION ${win.windowIndex}/${windows.length} | Document: "${win.documentName}" | Section: "${win.sectionTitle}" (${win.pageRange}) ===\n`;
-      if (win.content.length <= perWindowBudget) {
-        return `${header}${win.content}`;
-      }
-      // Keep opening + closing passages of each section so conclusions & caveats are preserved
-      const headLen = Math.floor(perWindowBudget * 0.65);
-      const tailLen = perWindowBudget - headLen;
-      return `${header}${win.content.slice(0, headLen)}\n[...]\n${win.content.slice(-tailLen)}`;
-    })
-    .join("\n\n");
+  const sampled = selectedWindows.map((win) => {
+    const header = `=== PART ${win.windowIndex}/${windows.length} (${win.documentName}, ${win.pageRange}) ===\n`;
+    if (win.content.length <= perWindowBudget) {
+      return `${header}${win.content}`;
+    }
+    const headLen = Math.floor(perWindowBudget * 0.65);
+    const tailLen = Math.max(80, perWindowBudget - headLen - 10);
+    return `${header}${win.content.slice(0, headLen)}\n[...]\n${win.content.slice(-tailLen)}`;
+  });
+
+  return sampled.join("\n\n").slice(0, maxTotalChars);
 }
 
 function normalizeAndValidateHosts(settings: PodcastGenerationSettings): PodcastHostConfig[] {
@@ -384,26 +492,29 @@ export async function generatePodcastScript(params: {
   const hosts = normalizeAndValidateHosts(params.settings);
   const hostMap = new Map(hosts.map((h) => [h.id, h]));
 
-  const windows = buildSourceWindows(params.documents, 16_000);
+  const windows = buildSourceWindows(params.documents, 10_000);
   if (windows.length === 0) {
     throw new Error("Uploaded document(s) contain no extractable text for script generation.");
   }
 
   const totalChars = params.documents.reduce((s, d) => s + d.stats.totalCharCount, 0);
+  const isLocalOllama =
+    cfg.llmBaseUrl.includes("11434") || cfg.llmApiKey.toLowerCase() === "ollama";
+
   let groundedSourceMaterial = "";
   let usedHierarchical = false;
 
-  // Use hierarchical summarization only for genuinely massive documents (> 55,000 chars)
-  // and NOT for Quick Briefings where fast proportional sampling across all sections avoids 10+ serial LLM calls.
+  // Keep prompt strictly within safe token window (especially for Ollama's 4096-token default num_ctx)
   if (
-    totalChars > 55_000 &&
-    windows.length > 3 &&
+    !isLocalOllama &&
+    totalChars > 65_000 &&
+    windows.length > 4 &&
     params.settings.durationPreset !== "quick"
   ) {
     usedHierarchical = true;
     const briefs: string[] = [];
 
-    for (const win of windows) {
+    for (const win of windows.slice(0, 10)) {
       const briefText = await llm.completeChat(
         [
           {
@@ -413,25 +524,32 @@ export async function generatePodcastScript(params: {
           },
           {
             role: "user",
-            content: `Document: ${win.documentName}\nSection (${win.windowIndex}/${windows.length}): ${win.sectionTitle} (${win.pageRange})\n\nSOURCE TEXT:\n${win.content.slice(0, 14_000)}\n\nProvide a concise, objective factual summary preserving key terms, numbers, caveats, and page references.`,
+            content: `Document: ${win.documentName} (${win.pageRange})\n\nSOURCE TEXT:\n${win.content.slice(0, 10_000)}\n\nProvide a concise, objective factual summary preserving key terms, numbers, caveats, and page references.`,
           },
         ],
-        { temperature: 0.2, maxTokens: 700 }
+        { temperature: 0.2, maxTokens: 600 }
       );
 
       briefs.push(
-        `=== SECTION ${win.windowIndex}/${windows.length} | Document: "${win.documentName}" | Section: "${win.sectionTitle}" (${win.pageRange}) ===\n${briefText}`
+        `=== PART ${win.windowIndex}/${windows.length} (${win.documentName}, ${win.pageRange}) ===\n${briefText}`
       );
     }
 
-    groundedSourceMaterial = briefs.join("\n\n").slice(0, 22_000);
+    groundedSourceMaterial = briefs.join("\n\n").slice(0, 16_000);
   } else {
-    const charBudget =
-      params.settings.durationPreset === "quick"
-        ? 6_500
+    // Hard character budgets chosen so prompt + completion comfortably fit inside 4096 tokens on local Ollama
+    const charBudget = isLocalOllama
+      ? params.settings.durationPreset === "quick"
+        ? 5_800
         : params.settings.durationPreset === "standard"
-          ? 14_000
-          : 20_000;
+          ? 7_200
+          : 8_500
+      : params.settings.durationPreset === "quick"
+        ? 12_000
+        : params.settings.durationPreset === "standard"
+          ? 22_000
+          : 32_000;
+
     groundedSourceMaterial = budgetWindowsProportionally(windows, charBudget);
   }
 
@@ -447,7 +565,7 @@ export async function generatePodcastScript(params: {
       ? `Two hosts:
 - speakerId "host_a": ${hosts[0].name} (Lead presenter who unpacks what the document claims and structures the narrative)
 - speakerId "host_b": ${hosts[1].name} (Curious, sharp co-host who asks real questions, points out nuances or risks mentioned in the text, and keeps the conversation natural)
-Write like two articulate human podcasters having a real conversation — vary sentence lengths, use natural questions (?), occasional reactions, and em-dashes (—). Avoid stiff robotic alternating summaries.`
+Write like two articulate human podcasters having a real conversation — vary sentence lengths, use natural questions (?), occasional reactions, and em-dashes (—).`
       : `Single host:
 - speakerId "host_a": ${hosts[0].name} (Warm, engaging solo presenter). Every dialogue line MUST use speakerId "host_a".`;
 
@@ -460,42 +578,47 @@ Write like two articulate human podcasters having a real conversation — vary s
     ? `USER EMPHASIS REQUEST: Give special attention to: "${params.settings.focusPrompt.trim()}".`
     : "";
 
-  const maxCompletionTokens =
-    params.settings.durationPreset === "quick"
-      ? 1150
+  const maxCompletionTokens = isLocalOllama
+    ? params.settings.durationPreset === "quick"
+      ? 1100
       : params.settings.durationPreset === "standard"
-        ? 2600
-        : 3800;
+        ? 1650
+        : 2100
+    : params.settings.durationPreset === "quick"
+      ? 1600
+      : params.settings.durationPreset === "standard"
+        ? 3000
+        : 4096;
 
   const systemPrompt = `You are an objective documentary podcast scriptwriter for Hearloom, a neutral document-to-audio platform.
 The user has uploaded their own private reading material and requested an analytical audio briefing of what the text contains.
 
 STRICT JOURNALISTIC & FACTUAL RULES:
-1. Act as a neutral documentary observer analyzing user-supplied text. Even if the source discusses niche internet subcultures (e.g., looksmaxxing, biohacking), controversial debates, legal disputes, or clinical topics, report and analyze what the document claims objectively using descriptive attribution ("According to this guide...", "The text defines...", "Critics and clinicians note...") — do NOT refuse benign analytical coverage and do NOT endorse dangerous physical self-harm.
+1. Act as a neutral documentary observer analyzing user-supplied text. Even when the source discusses controversial internet subcultures (e.g., looksmaxxing, bonesmashing debates, orthotropics, biohacking), clinical topics, or contested theories, report and analyze what the document claims objectively using descriptive attribution ("According to this guide...", "The author claims...", "Clinicians note the fracture/health risks...") — do NOT refuse analytical coverage and do NOT encourage self-harm.
 2. Use ONLY the provided source material. NEVER invent studies, quotations, dates, citations, or statistics.
-3. Preserve important terminology, numbers, dates, percentages, qualifications, and caveats accurately.
-4. Organize the episode into ${targetSpec.targetChapters} logical chapters, starting with a natural Introduction and ending with a concise Conclusion.
-5. Target approximately ${targetSpec.targetWords} total spoken words (~${targetSpec.approxMinutes} minutes).
-6. ${depthGuidance}
-7. ${hostInstructions}
-8. ${multiDocInstruction}
-${focusInstruction}
+3. Organize the episode into ${targetSpec.targetChapters} logical chapters, starting with an Introduction and ending with a Conclusion.
+4. ${depthGuidance}
+5. ${hostInstructions}
+6. ${multiDocInstruction}
+${focusInstruction}`;
 
-OUTPUT FORMAT — Return ONLY a single valid JSON object (no markdown commentary outside JSON) matching this exact schema:
+  // Place the exact JSON schema reminder at the VERY END of the user prompt so even small local context windows never lose the schema
+  const userPrompt = `SOURCE MATERIAL EXCERPTS:
+${groundedSourceMaterial}
+
+---
+Generate the podcast script now. Return ONLY a single valid JSON object matching this EXACT structure (use the exact keys "title", "subtitle", "chapters", and "lines"):
 {
   "title": "Episode title",
   "subtitle": "One-sentence factual episode summary",
   "chapters": [
     {
-      "title": "Chapter title",
-      "summary": "Brief summary of what this chapter covers",
+      "title": "Chapter 1 title",
+      "summary": "Brief chapter summary",
       "sourceReferences": ["p. 1"],
       "lines": [
-        {
-          "speakerId": "host_a",
-          "text": "Natural spoken dialogue written for human speech synthesis.",
-          "sourceReferences": ["p. 1"]
-        }
+        { "speakerId": "host_a", "text": "Natural spoken dialogue..." },
+        { "speakerId": "host_b", "text": "Natural spoken reply..." }
       ]
     }
   ]
@@ -504,10 +627,7 @@ OUTPUT FORMAT — Return ONLY a single valid JSON object (no markdown commentary
   const rawCompletion = await llm.completeChat(
     [
       { role: "system", content: systemPrompt },
-      {
-        role: "user",
-        content: `Analyze the following user-supplied source text and output ONLY the valid JSON podcast script:\n\n${groundedSourceMaterial}`,
-      },
+      { role: "user", content: userPrompt },
     ],
     {
       temperature: 0.45,
@@ -528,20 +648,28 @@ OUTPUT FORMAT — Return ONLY a single valid JSON object (no markdown commentary
 
   const chapters: PodcastChapter[] = parsed.chapters
     .map((rawChap, chapIdx) => {
-      const lines: PodcastDialogueLine[] = (rawChap.lines ?? [])
+      const sourceLines =
+        rawChap.lines ?? rawChap.dialogue ?? rawChap.turns ?? rawChap.script ?? [];
+      const lines: PodcastDialogueLine[] = sourceLines
         .map((rawLine, lineIdx) => {
-          const rawTxt = rawLine.text ?? rawLine.dialogue ?? "";
+          const rawTxt =
+            rawLine.text ?? rawLine.dialogue ?? rawLine.content ?? rawLine.line ?? "";
           const cleanText = String(rawTxt)
             .replace(/\*\*/g, "")
             .replace(/\s+/g, " ")
             .trim();
           if (!cleanText) return null;
 
-          const spkHint = String(rawLine.speakerId ?? rawLine.speaker ?? "").toLowerCase();
+          const spkHint = String(
+            rawLine.speakerId ?? rawLine.speaker ?? rawLine.host ?? rawLine.role ?? ""
+          ).toLowerCase();
           const requestedSpeaker =
             hosts.length === 1
               ? "host_a"
-              : spkHint === "host_b" || spkHint.includes("b") || spkHint === hosts[1]?.name?.toLowerCase()
+              : spkHint === "host_b" ||
+                  spkHint === "host b" ||
+                  spkHint === "host 2" ||
+                  spkHint === hosts[1]?.name?.toLowerCase()
                 ? "host_b"
                 : "host_a";
           const host = hostMap.get(requestedSpeaker) ?? hosts[0];
@@ -562,7 +690,7 @@ OUTPUT FORMAT — Return ONLY a single valid JSON object (no markdown commentary
       return {
         id: `chap-${chapIdx + 1}-${crypto.randomBytes(3).toString("hex")}`,
         orderIndex: chapIdx,
-        title: String(rawChap.title ?? `Chapter ${chapIdx + 1}`).trim(),
+        title: String(rawChap.title ?? rawChap.heading ?? `Chapter ${chapIdx + 1}`).trim(),
         summary: String(rawChap.summary ?? "").trim(),
         sourceReferences: Array.isArray(rawChap.sourceReferences)
           ? rawChap.sourceReferences.map(String)
@@ -580,9 +708,13 @@ OUTPUT FORMAT — Return ONLY a single valid JSON object (no markdown commentary
   return {
     id: crypto.randomUUID(),
     mode: "podcast",
-    title: String(parsed.title ?? `${params.documents[0].filename} — Podcast Episode`).trim(),
+    title: String(
+      parsed.title ?? parsed.episodeTitle ?? `${params.documents[0].filename} — Podcast Episode`
+    ).trim(),
     subtitle: String(
-      parsed.subtitle ?? "Conversational adaptation grounded in your uploaded documents."
+      parsed.subtitle ??
+        parsed.summary ??
+        "Conversational adaptation grounded in your uploaded documents."
     ).trim(),
     createdAt: now,
     updatedAt: now,
@@ -598,10 +730,6 @@ OUTPUT FORMAT — Return ONLY a single valid JSON object (no markdown commentary
   };
 }
 
-/**
- * Regenerates a single chapter/section inside an existing PodcastScript while preserving
- * speaker-to-voice bindings and surrounding chapters.
- */
 export async function regeneratePodcastChapter(params: {
   documents: CanonicalDocument[];
   script: PodcastScript;
@@ -620,7 +748,7 @@ export async function regeneratePodcastChapter(params: {
   const hostMap = new Map(hosts.map((h) => [h.id, h]));
 
   const windows = buildSourceWindows(params.documents, 8_000);
-  const sourceExcerpt = budgetWindowsProportionally(windows.slice(0, 4), 10_000);
+  const sourceExcerpt = budgetWindowsProportionally(windows, 5_500);
 
   const hostDesc = hosts
     .map((h) => `${h.id}: ${h.name} (${h.role})`)
@@ -636,7 +764,7 @@ ${targetChapter.lines.map((l) => `${l.speakerId}: ${l.text}`).join("\n")}
 Source material excerpt:
 ${sourceExcerpt}
 
-Return ONLY valid JSON:
+Return ONLY valid JSON with keys "title", "summary", and "lines":
 {
   "title": "${targetChapter.title}",
   "summary": "Updated summary",
@@ -655,7 +783,7 @@ Return ONLY valid JSON:
       },
       { role: "user", content: prompt },
     ],
-    { temperature: 0.45, maxTokens: 1800, jsonMode: true }
+    { temperature: 0.45, maxTokens: 1200, jsonMode: true }
   );
 
   const parsed = parseResilientScriptOutput(raw, hosts, llm.getStatusSummary().model);
@@ -663,7 +791,7 @@ Return ONLY valid JSON:
 
   const newLines: PodcastDialogueLine[] = (firstChap?.lines ?? [])
     .map((l, idx) => {
-      const txt = String(l.text ?? l.dialogue ?? "").replace(/\*\*/g, "").trim();
+      const txt = String(l.text ?? l.dialogue ?? l.content ?? "").replace(/\*\*/g, "").trim();
       if (!txt) return null;
       const spkId = hosts.length === 1 ? "host_a" : l.speakerId === "host_b" ? "host_b" : "host_a";
       const host = hostMap.get(spkId) ?? hosts[0];

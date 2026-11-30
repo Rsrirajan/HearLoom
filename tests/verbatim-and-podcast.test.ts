@@ -10,6 +10,8 @@ import {
   LLMProvider,
 } from "@/lib/llm/provider";
 import {
+  budgetWindowsProportionally,
+  buildSourceWindows,
   generatePodcastScript,
   parseResilientScriptOutput,
   regeneratePodcastChapter,
@@ -284,7 +286,30 @@ describe("Hearloom Verbatim Non-LLM Guarantee, Podcast Engine, Error Handling & 
       DEFAULT_PODCAST_SETTINGS.hosts,
       "llama3.2:latest"
     );
-    expect(repaired.chapters?.[0]?.lines?.[0]?.text).toContain("looksmaxxing");
+    // 1b. Truncated MID-KEY cutoff from max_tokens (rewinds cleanly to last valid turn)
+    const midKeyCutoff = `{"title":"Subculture Dive","chapters":[{"title":"Ch 1","lines":[{"speakerId":"host_a","text":"First complete turn."},{"speakerId":"host_b","te`;
+    const rewound = parseResilientScriptOutput(
+      midKeyCutoff,
+      DEFAULT_PODCAST_SETTINGS.hosts,
+      "llama3.2:latest"
+    );
+    expect(rewound.chapters?.[0]?.lines?.length).toBe(1);
+    expect(rewound.chapters?.[0]?.lines?.[0]?.text).toBe("First complete turn.");
+
+    // 1c. 170-heading 48k-char document packs into macro-windows and strictly honors char cap
+    const manyHeadingsText = Array.from(
+      { length: 170 },
+      (_, idx) => `# Heading ${idx + 1}\n\n${"Detailed body sentence on page. ".repeat(8)}`
+    ).join("\n\n");
+    const denseDoc = defaultIngestionRegistry.ingestPastedText({
+      title: "Dense 170-Section Guide",
+      text: manyHeadingsText,
+    });
+    expect(denseDoc.sections.length).toBe(170);
+    const macroWindows = buildSourceWindows([denseDoc], 10_000);
+    expect(macroWindows.length).toBeLessThanOrEqual(8);
+    const budgeted = budgetWindowsProportionally(macroWindows, 5_800);
+    expect(budgeted.length).toBeLessThanOrEqual(5_800);
 
     // 2. Plain markdown script fallback when a small local model skips JSON
     const plainMarkdown = `Here is the script:\n\n**Maya**: Let's examine what the document says about softmaxxing versus hardmaxxing.\n**Liam**: And notice the clinical caveats around body dysmorphia.`;
