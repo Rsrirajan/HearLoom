@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProject, startAudioGenerationJob } from "@/lib/jobs/projectStore";
 import { UsageLimitError } from "@/lib/limits/rateLimiter";
+import { defaultLLMProvider } from "@/lib/llm/provider";
 import { defaultTTSClient, TTSConfigurationError } from "@/lib/tts-client/ttsClient";
 
 export const dynamic = "force-dynamic";
@@ -15,14 +16,13 @@ export async function POST(
       return NextResponse.json({ error: "Project session not found." }, { status: 404 });
     }
 
-    // Verify Kokoro speech synthesis service is configured and online before queueing
     const health = await defaultTTSClient.checkHealth();
     if (!health.online) {
       return NextResponse.json(
         {
           error:
             health.error ||
-            "Kokoro TTS service is offline or unconfigured. Set TTS_SERVICE_URL and start the FastAPI speech service.",
+            "Speech synthesis service is offline. Start the FastAPI TTS server via 'npm run tts:dev'.",
           code: "MISSING_TTS_CONFIGURATION",
         },
         { status: 503 }
@@ -31,13 +31,29 @@ export async function POST(
 
     const body = await req.json().catch(() => ({}));
     const mode = body?.mode === "verbatim" ? "verbatim" : "podcast";
+    const useExistingScript = Boolean(body?.useExistingScript);
+
+    if (mode === "podcast" && (!useExistingScript || !project.podcastScript)) {
+      const llmStatus = defaultLLMProvider.getStatusSummary();
+      if (!llmStatus.configured) {
+        return NextResponse.json(
+          {
+            error: `LLM provider is not configured for Podcast Mode. Missing: ${llmStatus.missingVars.join(", ")}.`,
+            code: "MISSING_LLM_CREDENTIALS",
+          },
+          { status: 503 }
+        );
+      }
+    }
 
     const job = await startAudioGenerationJob({
       projectId: project.id,
       mode,
-      voiceId: typeof body?.voiceId === "string" ? body.voiceId : "af_heart",
+      voiceId: typeof body?.voiceId === "string" ? body.voiceId : "edge:en-US-AndrewMultilingualNeural",
       speed: typeof body?.speed === "number" ? body.speed : 1.0,
       customTitle: typeof body?.customTitle === "string" ? body.customTitle : undefined,
+      podcastSettings: body?.podcastSettings,
+      useExistingScript,
       awaitCompletion: Boolean(body?.awaitCompletion),
     });
 

@@ -63,8 +63,8 @@ export function SiteFooter() {
         </div>
 
         <div className="mt-10 border-t border-border/70 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
-          <p>© {new Date().getFullYear()} Hearloom. Open-weight Kokoro-82M speech synthesis.</p>
-          <p>Faithful Verbatim Reading • Editable Multi-Host Podcasts</p>
+          <p>© {new Date().getFullYear()} Hearloom. Human Conversational & Kokoro-82M speech engines.</p>
+          <p>Faithful Verbatim Reading • Direct Uncensored Audio</p>
         </div>
       </div>
     </footer>

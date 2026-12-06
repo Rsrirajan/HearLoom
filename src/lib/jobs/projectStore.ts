@@ -20,11 +20,23 @@ import {
 import { getAppConfig } from "../config";
 import { acquireGenerationJobSlot, releaseGenerationJobSlot } from "../limits/rateLimiter";
 import { logger } from "../logger";
-import { PodcastCompressionInfo, PodcastScript } from "../podcast/types";
+import { generatePodcastScript } from "../podcast/scriptEngine";
+import {
+  DEFAULT_PODCAST_SETTINGS,
+  PodcastCompressionInfo,
+  PodcastGenerationSettings,
+  PodcastScript,
+} from "../podcast/types";
 import { TTSClient } from "../tts-client/ttsClient";
 import { buildVerbatimReadingPlan } from "../verbatim/verbatimPipeline";
 
-export type AudioJobStatus = "queued" | "synthesizing" | "assembling" | "completed" | "failed";
+export type AudioJobStatus =
+  | "queued"
+  | "scripting"
+  | "synthesizing"
+  | "assembling"
+  | "completed"
+  | "failed";
 
 export interface CompletedEpisodePayload {
   jobId: string;
@@ -75,7 +87,6 @@ export interface EphemeralProject {
   jobs: Record<string, AudioGenerationJob>;
 }
 
-// Per-project write serialization lock to prevent race conditions during progress updates
 const writeLocks = new Map<string, Promise<void>>();
 
 async function withProjectLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
@@ -119,7 +130,6 @@ async function writeProjectUnlocked(project: EphemeralProject): Promise<void> {
 }
 
 export async function createOrLoadProject(projectId?: string): Promise<EphemeralProject> {
-  // Opportunistic background TTL sweep
   void sweepExpiredTempFiles().catch(() => undefined);
 
   if (projectId) {
@@ -189,8 +199,10 @@ export async function deleteProjectWorkspace(projectId: string): Promise<boolean
 }
 
 /**
- * Starts a Verbatim or Podcast audio generation job.
- * Never sets status to 'completed' until FFmpeg assembly and MP3 verification finish.
+ * Starts a direct Document-to-MP3 job for either Verbatim Mode or Podcast Mode.
+ * In Podcast Mode, if `podcastSettings` is provided (or no script exists yet),
+ * automatically runs faithful per-section dialogue adaptation first and flows
+ * straight into multi-speaker synthesis + FFmpeg MP3 mastering in one seamless job.
  */
 export async function startAudioGenerationJob(params: {
   projectId: string;
@@ -198,6 +210,8 @@ export async function startAudioGenerationJob(params: {
   voiceId?: string;
   speed?: number;
   customTitle?: string;
+  podcastSettings?: PodcastGenerationSettings;
+  useExistingScript?: boolean;
   awaitCompletion?: boolean;
   ttsClient?: TTSClient;
 }): Promise<AudioGenerationJob> {
@@ -208,11 +222,11 @@ export async function startAudioGenerationJob(params: {
   if (project.documents.length === 0) {
     throw new Error("Upload or paste at least one document before generating audio.");
   }
-  if (params.mode === "podcast" && !project.podcastScript) {
-    throw new Error(
-      "Generate and review the podcast script before initiating podcast audio synthesis."
-    );
-  }
+
+  const shouldGenerateFreshScript =
+    params.mode === "podcast" &&
+    (!params.useExistingScript || !project.podcastScript) &&
+    (Boolean(params.podcastSettings) || !project.podcastScript);
 
   const jobId = crypto.randomUUID();
   acquireGenerationJobSlot(jobId);
@@ -222,11 +236,13 @@ export async function startAudioGenerationJob(params: {
     id: jobId,
     projectId: project.id,
     mode: params.mode,
-    status: "queued",
-    progressPercent: 2,
+    status: shouldGenerateFreshScript ? "scripting" : "queued",
+    progressPercent: 4,
     completedSegments: 0,
     totalSegments: 0,
-    message: "Preparing audio synthesis pipeline…",
+    message: shouldGenerateFreshScript
+      ? "Analyzing document sections and writing faithful podcast dialogue…"
+      : "Preparing deterministic speech chunks…",
     createdAt: now,
     updatedAt: now,
   };
@@ -243,32 +259,6 @@ export async function startAudioGenerationJob(params: {
       const mp3Filename = `episode-${jobId}.mp3`;
       const outputMp3Path = path.join(getProjectDir(project.id), mp3Filename);
 
-      const onProgress = async (info: {
-        completedSegments: number;
-        totalSegments: number;
-        stage: "synthesizing" | "assembling";
-        message: string;
-      }) => {
-        const pct =
-          info.stage === "assembling"
-            ? 94
-            : Math.min(
-                90,
-                Math.max(5, Math.round((info.completedSegments / Math.max(1, info.totalSegments)) * 88) + 4)
-              );
-
-        await mutateProject(project.id, (p) => {
-          const j = p.jobs[jobId];
-          if (!j) return;
-          j.status = info.stage;
-          j.progressPercent = pct;
-          j.completedSegments = info.completedSegments;
-          j.totalSegments = info.totalSegments;
-          j.message = info.message;
-          j.updatedAt = new Date().toISOString();
-        });
-      };
-
       if (params.mode === "verbatim") {
         const plan = buildVerbatimReadingPlan({
           documents: currentProj.documents,
@@ -281,7 +271,30 @@ export async function startAudioGenerationJob(params: {
           plan,
           outputMp3Path,
           ttsClient: params.ttsClient,
-          onProgress,
+          onProgress: async (info) => {
+            const pct =
+              info.stage === "assembling"
+                ? 95
+                : Math.min(
+                    91,
+                    Math.max(
+                      6,
+                      Math.round(
+                        (info.completedSegments / Math.max(1, info.totalSegments)) * 86
+                      ) + 5
+                    )
+                  );
+            await mutateProject(project.id, (p) => {
+              const j = p.jobs[jobId];
+              if (!j) return;
+              j.status = info.stage;
+              j.progressPercent = pct;
+              j.completedSegments = info.completedSegments;
+              j.totalSegments = info.totalSegments;
+              j.message = info.message;
+              j.updatedAt = new Date().toISOString();
+            });
+          },
         });
 
         const episode: CompletedEpisodePayload = {
@@ -319,20 +332,82 @@ export async function startAudioGenerationJob(params: {
           j.updatedAt = new Date().toISOString();
         });
       } else {
-        const script = currentProj.podcastScript!;
+        let activeScript = currentProj.podcastScript;
+
+        if (shouldGenerateFreshScript) {
+          const effectiveSettings: PodcastGenerationSettings = {
+            ...DEFAULT_PODCAST_SETTINGS,
+            ...(params.podcastSettings ?? {}),
+          };
+
+          activeScript = await generatePodcastScript({
+            documents: currentProj.documents,
+            settings: effectiveSettings,
+            onChapterProgress: async ({ completedChapters, totalChapters, message }) => {
+              const scriptPct = Math.min(
+                42,
+                8 + Math.round((completedChapters / Math.max(1, totalChapters)) * 34)
+              );
+              await mutateProject(project.id, (p) => {
+                const j = p.jobs[jobId];
+                if (!j) return;
+                j.status = "scripting";
+                j.progressPercent = scriptPct;
+                j.completedSegments = completedChapters;
+                j.totalSegments = totalChapters;
+                j.message = message;
+                j.updatedAt = new Date().toISOString();
+              });
+            },
+          });
+
+          await mutateProject(project.id, (p) => {
+            p.podcastScript = activeScript;
+          });
+        }
+
+        if (!activeScript) {
+          throw new Error("Unable to prepare podcast dialogue for audio synthesis.");
+        }
+
+        const synthBasePct = shouldGenerateFreshScript ? 44 : 6;
+        const synthSpanPct = shouldGenerateFreshScript ? 49 : 86;
+
         const assembled = await assemblePodcastAudio({
-          script,
+          script: activeScript,
           outputMp3Path,
           ttsClient: params.ttsClient,
-          onProgress,
+          onProgress: async (info) => {
+            const pct =
+              info.stage === "assembling"
+                ? 96
+                : Math.min(
+                    93,
+                    synthBasePct +
+                      Math.round(
+                        (info.completedSegments / Math.max(1, info.totalSegments)) *
+                          synthSpanPct
+                      )
+                  );
+            await mutateProject(project.id, (p) => {
+              const j = p.jobs[jobId];
+              if (!j) return;
+              j.status = info.stage;
+              j.progressPercent = pct;
+              j.completedSegments = info.completedSegments;
+              j.totalSegments = info.totalSegments;
+              j.message = info.message;
+              j.updatedAt = new Date().toISOString();
+            });
+          },
         });
 
         const episode: CompletedEpisodePayload = {
           jobId,
           projectId: project.id,
           mode: "podcast",
-          title: script.title,
-          subtitle: script.subtitle,
+          title: activeScript.title,
+          subtitle: activeScript.subtitle,
           createdAt: new Date().toISOString(),
           mp3Filename,
           fileSizeBytes: assembled.fileSizeBytes,
@@ -340,7 +415,7 @@ export async function startAudioGenerationJob(params: {
           chapters: assembled.chapters,
           transcriptSegments: assembled.transcriptSegments,
           speakers: assembled.speakers,
-          compression: script.compression,
+          compression: activeScript.compression,
         };
 
         await mutateProject(project.id, (p) => {
@@ -350,7 +425,7 @@ export async function startAudioGenerationJob(params: {
           j.progressPercent = 100;
           j.completedSegments = assembled.transcriptSegments.length;
           j.totalSegments = assembled.transcriptSegments.length;
-          j.message = "Podcast MP3 episode assembled and verified.";
+          j.message = "Podcast MP3 episode assembled and ready!";
           j.episode = episode;
           j.updatedAt = new Date().toISOString();
         });
