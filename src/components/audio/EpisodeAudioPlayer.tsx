@@ -22,7 +22,7 @@ interface EpisodeAudioPlayerProps {
   downloadUrl: string;
   title: string;
   subtitle?: string;
-  mode: "verbatim" | "podcast";
+  mode: "verbatim" | "podcast" | "briefing";
   initialDurationSec?: number;
   chapters: AssembledChapterTimestamp[];
   seekToTimeRequest?: { timeSec: number; nonce: number } | null;
@@ -146,7 +146,12 @@ export function EpisodeAudioPlayer({
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title,
-        artist: mode === "verbatim" ? "Hearloom Verbatim Reader" : "Hearloom AI Podcast",
+        artist:
+          mode === "verbatim"
+            ? "Hearloom Verbatim Reader"
+            : mode === "briefing"
+              ? "Hearloom Research Briefing"
+              : "Hearloom AI Podcast",
         album: activeChapter?.title || subtitle || "Hearloom Audio Queue",
         artwork: [
           {
@@ -233,7 +238,11 @@ export function EpisodeAudioPlayer({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <Badge variant={mode === "verbatim" ? "success" : "default"}>
-                {mode === "verbatim" ? "Verbatim Source Audio" : "Podcast Episode"}
+                {mode === "verbatim"
+                  ? "Verbatim Source Audio"
+                  : mode === "briefing"
+                    ? "Research Briefing"
+                    : "Podcast Episode"}
               </Badge>
               {activeChapter && (
                 <span className="truncate text-xs text-muted-foreground">

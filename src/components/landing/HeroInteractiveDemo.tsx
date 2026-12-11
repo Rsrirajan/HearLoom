@@ -13,11 +13,15 @@ import {
   Sparkles,
   Volume2,
 } from "lucide-react";
-import { DEMO_SOURCE_DOCUMENT, DEMO_TRACKS } from "@/lib/demo/demoData";
+import {
+  DEMO_BRIEFING_SOURCES,
+  DEMO_SOURCE_DOCUMENT,
+  DEMO_TRACKS,
+} from "@/lib/demo/demoData";
 import { Button } from "@/components/ui/button";
 import { formatDuration } from "@/lib/utils";
 
-type DemoTab = "podcast" | "verbatim" | "try";
+type DemoTab = "briefing" | "podcast" | "verbatim" | "try";
 
 const LIVE_VOICES = [
   { id: "edge:en-US-AvaMultilingualNeural", label: "Ava (Human Natural)" },
@@ -30,7 +34,7 @@ export function HeroInteractiveDemo() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const customAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  const [activeTab, setActiveTab] = useState<DemoTab>("podcast");
+  const [activeTab, setActiveTab] = useState<DemoTab>("briefing");
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState<number>(DEMO_TRACKS.podcast.durationSec);
@@ -45,7 +49,12 @@ export function HeroInteractiveDemo() {
   const [customAudioUrl, setCustomAudioUrl] = useState<string | null>(null);
   const [customError, setCustomError] = useState<string | null>(null);
 
-  const track = activeTab === "verbatim" ? DEMO_TRACKS.verbatim : DEMO_TRACKS.podcast;
+  const track =
+    activeTab === "verbatim"
+      ? DEMO_TRACKS.verbatim
+      : activeTab === "podcast"
+        ? DEMO_TRACKS.podcast
+        : DEMO_TRACKS.briefing;
 
   useEffect(() => {
     const el = audioRef.current;
@@ -174,14 +183,28 @@ export function HeroInteractiveDemo() {
         </div>
 
         {/* Interactive Mode Switcher Pill */}
-        <div className="inline-flex items-center rounded-full border border-border bg-background p-1 shadow-xs">
+        <div className="inline-flex flex-wrap items-center rounded-full border border-border bg-background p-1 shadow-xs">
+          <button
+            type="button"
+            data-testid="demo-tab-briefing"
+            onClick={() => setActiveTab("briefing")}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+              activeTab === "briefing"
+                ? "bg-primary text-primary-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            Research Briefing (5 Sources)
+          </button>
+
           <button
             type="button"
             data-testid="demo-tab-podcast"
             onClick={() => setActiveTab("podcast")}
             className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
               activeTab === "podcast"
-                ? "bg-primary text-primary-foreground shadow-sm"
+                ? "bg-foreground text-background shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -302,45 +325,89 @@ export function HeroInteractiveDemo() {
         </div>
       ) : (
         <div className="grid lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-border/80 text-left">
-          {/* Left: Authoritative Source Document Excerpt */}
+          {/* Left: Authoritative Source Document / Citation Panel */}
           <div className="lg:col-span-5 p-5 sm:p-6 bg-secondary/20 flex flex-col justify-between space-y-4">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Source Document Excerpt
-                </span>
-                <span className="text-[11px] font-medium text-muted-foreground">
-                  {DEMO_SOURCE_DOCUMENT.pageLabel}
-                </span>
-              </div>
+            {activeTab === "briefing" ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Source References (5 Files)
+                  </span>
+                  <span className="text-[11px] font-medium text-primary">Page-Cited</span>
+                </div>
 
-              <div className="rounded-xl border border-border bg-background p-4 shadow-xs space-y-3">
-                <p className="text-xs font-bold tracking-tight text-foreground">
-                  {DEMO_SOURCE_DOCUMENT.heading}
-                </p>
-                {DEMO_SOURCE_DOCUMENT.paragraphs.map((para, pIdx) => {
-                  const isHighlighted = pIdx === highlightedParagraphIndex;
-                  return (
-                    <p
-                      key={pIdx}
-                      className={`rounded-lg px-2.5 py-2 text-xs leading-relaxed transition-colors duration-300 ${
-                        isHighlighted
-                          ? "bg-primary/10 text-foreground ring-1 ring-primary/25 font-medium"
-                          : "text-muted-foreground"
-                      }`}
-                    >
-                      {para}
-                    </p>
-                  );
-                })}
+                <div className="space-y-2">
+                  {DEMO_BRIEFING_SOURCES.map((src, sIdx) => {
+                    const isHighlighted =
+                      (activeTurnIndex === 1 && sIdx <= 2) ||
+                      (activeTurnIndex === 2 && sIdx === 3) ||
+                      (activeTurnIndex === 3 && sIdx === 4);
+                    return (
+                      <div
+                        key={src.filename}
+                        className={`rounded-xl border p-3 transition-colors ${
+                          isHighlighted
+                            ? "border-primary/40 bg-primary/[0.06]"
+                            : "border-border bg-background"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground truncate">
+                            {src.filename}
+                          </span>
+                          <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                            {src.pages}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-muted-foreground leading-snug">
+                          {src.finding}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Source Document Excerpt
+                  </span>
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    {DEMO_SOURCE_DOCUMENT.pageLabel}
+                  </span>
+                </div>
+
+                <div className="rounded-xl border border-border bg-background p-4 shadow-xs space-y-3">
+                  <p className="text-xs font-bold tracking-tight text-foreground">
+                    {DEMO_SOURCE_DOCUMENT.heading}
+                  </p>
+                  {DEMO_SOURCE_DOCUMENT.paragraphs.map((para, pIdx) => {
+                    const isHighlighted = pIdx === highlightedParagraphIndex;
+                    return (
+                      <p
+                        key={pIdx}
+                        className={`rounded-lg px-2.5 py-2 text-xs leading-relaxed transition-colors duration-300 ${
+                          isHighlighted
+                            ? "bg-primary/10 text-foreground ring-1 ring-primary/25 font-medium"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        {para}
+                      </p>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
               <span>
-                {activeTab === "podcast"
-                  ? "Highlighted passage = live source grounding"
-                  : "100% word-for-word • Zero LLM rewriting"}
+                {activeTab === "briefing"
+                  ? "Every material figure & evidence gap is traceable"
+                  : activeTab === "podcast"
+                    ? "Highlighted passage = live source grounding"
+                    : "100% word-for-word • Zero LLM rewriting"}
               </span>
             </div>
           </div>

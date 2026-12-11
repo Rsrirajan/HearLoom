@@ -30,15 +30,26 @@ export async function POST(
     }
 
     const body = await req.json().catch(() => ({}));
-    const mode = body?.mode === "verbatim" ? "verbatim" : "podcast";
+    const mode =
+      body?.mode === "verbatim"
+        ? "verbatim"
+        : body?.mode === "briefing"
+          ? "briefing"
+          : "podcast";
     const useExistingScript = Boolean(body?.useExistingScript);
 
-    if (mode === "podcast" && (!useExistingScript || !project.podcastScript)) {
+    const needsLlmForPodcast = mode === "podcast" && (!useExistingScript || !project.podcastScript);
+    const needsLlmForBriefing =
+      mode === "briefing" && (!useExistingScript || !project.briefingScript);
+
+    if (needsLlmForPodcast || needsLlmForBriefing) {
       const llmStatus = defaultLLMProvider.getStatusSummary();
       if (!llmStatus.configured) {
         return NextResponse.json(
           {
-            error: `LLM provider is not configured for Podcast Mode. Missing: ${llmStatus.missingVars.join(", ")}.`,
+            error: `LLM provider is not configured for ${
+              mode === "briefing" ? "Research Briefing Mode" : "Podcast Mode"
+            }. Missing: ${llmStatus.missingVars.join(", ")}.`,
             code: "MISSING_LLM_CREDENTIALS",
           },
           { status: 503 }
@@ -53,6 +64,7 @@ export async function POST(
       speed: typeof body?.speed === "number" ? body.speed : 1.0,
       customTitle: typeof body?.customTitle === "string" ? body.customTitle : undefined,
       podcastSettings: body?.podcastSettings,
+      briefingSettings: body?.briefingSettings,
       useExistingScript,
       awaitCompletion: Boolean(body?.awaitCompletion),
     });

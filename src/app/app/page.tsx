@@ -10,6 +10,7 @@ import {
   ClipboardPaste,
   Edit3,
   ExternalLink,
+  FileText,
   FileUp,
   Headphones,
   Loader2,
@@ -28,8 +29,16 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ExtractionInspector } from "@/components/studio/ExtractionInspector";
 import { PodcastScriptEditor } from "@/components/studio/PodcastScriptEditor";
+import { BriefingScriptEditor } from "@/components/studio/BriefingScriptEditor";
 import { EpisodeAudioPlayer } from "@/components/audio/EpisodeAudioPlayer";
 import type { AudioGenerationJob, EphemeralProject } from "@/lib/jobs/projectStore";
+import {
+  BRIEFING_DURATION_TARGETS,
+  BriefingDurationPreset,
+  BriefingSettings,
+  DEFAULT_BRIEFING_SETTINGS,
+  ResearchBriefingScript,
+} from "@/lib/briefing/types";
 import {
   ContentDepthPreset,
   DEFAULT_PODCAST_SETTINGS,
@@ -73,7 +82,13 @@ export default function StudioAppPage() {
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
 
-  const [mode, setMode] = useState<"verbatim" | "podcast">("podcast");
+  const [mode, setMode] = useState<"briefing" | "verbatim" | "podcast">("briefing");
+  const [briefingSettings, setBriefingSettings] = useState<BriefingSettings>({
+    ...DEFAULT_BRIEFING_SETTINGS,
+  });
+  const [isBriefingScriptLoading, setIsBriefingScriptLoading] = useState(false);
+  const [isBriefingSaving, setIsBriefingSaving] = useState(false);
+  const [regeneratingSectionId, setRegeneratingSectionId] = useState<string | null>(null);
   const [verbatimVoice, setVerbatimVoice] = useState("edge:en-US-AndrewMultilingualNeural");
   const [verbatimSpeed, setVerbatimSpeed] = useState(1.0);
   const [verbatimCustomTitle, setVerbatimCustomTitle] = useState("");
@@ -375,11 +390,95 @@ export default function StudioAppPage() {
     setProject(payload.project);
   };
 
+  const handleGenerateBriefingScript = async () => {
+    if (!project || project.documents.length === 0) {
+      setErrorBanner("Add at least one document first.");
+      return;
+    }
+    setErrorBanner(null);
+    setInfoBanner(null);
+    setIsBriefingScriptLoading(true);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/briefing`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ settings: briefingSettings }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || "Failed to generate research briefing script.");
+      }
+      setProject((prev) =>
+        prev ? { ...prev, briefingScript: payload.briefingScript } : prev
+      );
+      setInfoBanner(
+        "Research briefing script generated with verified source citations. Review or edit sections below, then click Generate Briefing MP3."
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Briefing generation failed.");
+    } finally {
+      setIsBriefingScriptLoading(false);
+    }
+  };
+
+  const handleSaveBriefingScript = async (updated: ResearchBriefingScript) => {
+    if (!project) return;
+    setErrorBanner(null);
+    setIsBriefingSaving(true);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/briefing`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ briefingScript: updated }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || "Failed to save briefing script edits.");
+      }
+      setProject((prev) =>
+        prev ? { ...prev, briefingScript: payload.briefingScript } : prev
+      );
+      setInfoBanner("Saved briefing script & citation edits.");
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Failed to save briefing script.");
+    } finally {
+      setIsBriefingSaving(false);
+    }
+  };
+
+  const handleRegenerateBriefingSection = async (sectionId: string, userInstruction?: string) => {
+    if (!project) return;
+    setErrorBanner(null);
+    setRegeneratingSectionId(sectionId);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/briefing`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "regenerate_section",
+          sectionId,
+          userInstruction,
+        }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || "Failed to regenerate briefing section.");
+      }
+      setProject((prev) =>
+        prev ? { ...prev, briefingScript: payload.briefingScript } : prev
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Section regeneration failed.");
+    } finally {
+      setRegeneratingSectionId(null);
+    }
+  };
+
   /**
-   * Direct One-Click Document -> MP3 Generation for BOTH Verbatim & Podcast Modes!
+   * Direct One-Click Document -> MP3 Generation for Research Briefing, Verbatim & Podcast Modes.
    */
   const handleStartDirectMp3Generation = async (
-    targetMode: "verbatim" | "podcast",
+    targetMode: "verbatim" | "podcast" | "briefing",
     useExistingScript = false
   ) => {
     if (!project || project.documents.length === 0) {
@@ -392,15 +491,25 @@ export default function StudioAppPage() {
     setShowAdvancedScriptEditor(false);
 
     try {
+      if (targetMode === "briefing" && useExistingScript && project.briefingScript) {
+        await handleSaveBriefingScript(project.briefingScript);
+      }
+
       const res = await fetch(`/api/projects/${project.id}/generate-audio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: targetMode,
-          voiceId: verbatimVoice,
-          speed: targetMode === "verbatim" ? verbatimSpeed : podcastSettings.speed ?? 1.0,
+          voiceId: targetMode === "briefing" ? briefingSettings.voiceId : verbatimVoice,
+          speed:
+            targetMode === "verbatim"
+              ? verbatimSpeed
+              : targetMode === "briefing"
+                ? briefingSettings.speed
+                : podcastSettings.speed ?? 1.0,
           customTitle: verbatimCustomTitle.trim() || undefined,
           podcastSettings: targetMode === "podcast" ? podcastSettings : undefined,
+          briefingSettings: targetMode === "briefing" ? briefingSettings : undefined,
           useExistingScript,
         }),
       });
@@ -463,7 +572,10 @@ export default function StudioAppPage() {
       { key: "extract", label: "1. Source Extracted", done: true, active: false },
       {
         key: "script",
-        label: "2. Adapting Chapters",
+        label:
+          activeJob?.mode === "briefing"
+            ? "2. Drafting Grounded Briefing"
+            : "2. Adapting Chapters",
         done: st === "synthesizing" || st === "assembling" || st === "completed",
         active: st === "queued" || st === "scripting",
       },
@@ -502,7 +614,13 @@ export default function StudioAppPage() {
             </span>
             <div className="min-w-0">
               <p className="text-xs sm:text-sm font-semibold text-foreground truncate">
-                Generating {activeJob.mode === "podcast" ? "2-Host Podcast" : "Verbatim"} MP3 —{" "}
+                Generating{" "}
+                {activeJob.mode === "briefing"
+                  ? "Research Briefing"
+                  : activeJob.mode === "podcast"
+                    ? "2-Host Podcast"
+                    : "Verbatim"}{" "}
+                MP3 —{" "}
                 <span className="text-primary">{activeJob.progressPercent}%</span>
               </p>
               <p className="text-xs text-muted-foreground truncate">{activeJob.message}</p>
@@ -745,36 +863,36 @@ export default function StudioAppPage() {
         </CardContent>
       </Card>
 
-      {/* Step 2: Mode, Voices & One-Click Direct MP3 Generation */}
+      {/* Step 2: Mode, Voices & Audio Briefing Generation */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">2. Choose Mode & Generate MP3</CardTitle>
+          <CardTitle className="text-lg">2. Choose Mode &amp; Generate Audio</CardTitle>
           <CardDescription>
-            Cut straight from your document to a finished MP3 — either word-for-word Verbatim or a direct Author-Perspective 2-Host Podcast.
+            Produce a source-backed Research Briefing for client work, a 2-Host Podcast walkthrough, or an exact word-for-word Verbatim reading.
           </CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-6">
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-3">
             <button
               type="button"
-              onClick={() => setMode("verbatim")}
-              data-testid="mode-select-verbatim"
+              onClick={() => setMode("briefing")}
+              data-testid="mode-select-briefing"
               className={`rounded-2xl border p-4 text-left transition-all ${
-                mode === "verbatim"
-                  ? "border-emerald-600 bg-emerald-50/70 dark:bg-emerald-500/10 ring-1 ring-emerald-600"
+                mode === "briefing"
+                  ? "border-primary bg-primary/[0.06] ring-1 ring-primary"
                   : "border-border bg-card hover:bg-secondary/30"
               }`}
             >
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between gap-2 mb-2">
                 <span className="inline-flex items-center gap-2 font-semibold text-foreground">
-                  <BookOpen className="h-4 w-4 text-emerald-600" />
-                  Mode 1: Verbatim Reader
+                  <FileText className="h-4 w-4 text-primary" />
+                  Research Briefing
                 </span>
-                <Badge variant="success">100% Exact Text • Zero LLM</Badge>
+                <Badge variant="default">Single Narrator • Cited</Badge>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Reads every single sentence of your document word for word in exact order. Zero summarization, zero rewriting, zero filtering.
+                10–15 min structured briefing: Executive Summary, Key Findings, Implications, Counterarguments, Missing Evidence, and Page Citations.
               </p>
             </button>
 
@@ -788,15 +906,37 @@ export default function StudioAppPage() {
                   : "border-border bg-card hover:bg-secondary/30"
               }`}
             >
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between gap-2 mb-2">
                 <span className="inline-flex items-center gap-2 font-semibold text-foreground">
                   <Mic2 className="h-4 w-4 text-primary" />
-                  Mode 2: 2-Host Podcast Walkthrough
+                  2-Host Podcast
                 </span>
-                <Badge variant="default">Direct to MP3 • As-Is Perspective</Badge>
+                <Badge variant="secondary">Conversational • As-Is</Badge>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Two human-sounding hosts walk directly through every section, claim, and step of your document AS IS from the author&apos;s perspective, cutting straight to MP3.
+                Two hosts walk directly through every section and argument of your document AS IS from the author&apos;s perspective.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMode("verbatim")}
+              data-testid="mode-select-verbatim"
+              className={`rounded-2xl border p-4 text-left transition-all ${
+                mode === "verbatim"
+                  ? "border-emerald-600 bg-emerald-50/70 dark:bg-emerald-500/10 ring-1 ring-emerald-600"
+                  : "border-border bg-card hover:bg-secondary/30"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex items-center gap-2 font-semibold text-foreground">
+                  <BookOpen className="h-4 w-4 text-emerald-600" />
+                  Verbatim Reader
+                </span>
+                <Badge variant="success">Exact Text • Zero LLM</Badge>
+              </div>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Reads every sentence word for word in exact order. Zero summarization, zero rewriting, zero editorial filtering.
               </p>
             </button>
           </div>
@@ -832,7 +972,160 @@ export default function StudioAppPage() {
             ))}
           </div>
 
-          {mode === "verbatim" ? (
+          {mode === "briefing" ? (
+            <div className="rounded-xl border border-border bg-secondary/20 p-5 space-y-5">
+              <div className="grid gap-4 md:grid-cols-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground">
+                    Briefing Length
+                  </label>
+                  <select
+                    value={briefingSettings.durationPreset}
+                    data-testid="briefing-duration-select"
+                    onChange={(e) =>
+                      setBriefingSettings((b) => ({
+                        ...b,
+                        durationPreset: e.target.value as BriefingDurationPreset,
+                      }))
+                    }
+                    className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                  >
+                    {(Object.keys(BRIEFING_DURATION_TARGETS) as BriefingDurationPreset[]).map(
+                      (key) => (
+                        <option key={key} value={key}>
+                          {BRIEFING_DURATION_TARGETS[key].label}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground">
+                    Single Narrator Voice (Default)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={briefingSettings.voiceId}
+                      data-testid="briefing-voice-select"
+                      onChange={(e) =>
+                        setBriefingSettings((b) => ({ ...b, voiceId: e.target.value }))
+                      }
+                      className="flex h-10 w-full rounded-lg border border-input bg-background px-2.5 text-xs"
+                    >
+                      {(availableVoices.length > 0 ? availableVoices : status?.voices ?? []).map(
+                        (v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.name} ({v.accent})
+                          </option>
+                        )
+                      )}
+                    </select>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      disabled={!ttsOnline || previewingVoiceId === briefingSettings.voiceId}
+                      onClick={() => auditionVoice(briefingSettings.voiceId)}
+                      title="Preview narrator voice"
+                    >
+                      {previewingVoiceId === briefingSettings.voiceId ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Volume2 className="h-4 w-4" />
+                      )}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground">
+                    Pacing Speed ({briefingSettings.speed}x)
+                  </label>
+                  <select
+                    value={String(briefingSettings.speed)}
+                    onChange={(e) =>
+                      setBriefingSettings((b) => ({
+                        ...b,
+                        speed: Number.parseFloat(e.target.value) || 1.0,
+                      }))
+                    }
+                    className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                  >
+                    <option value="0.9">0.9x Deliberate Executive</option>
+                    <option value="1">1.0x Standard Professional</option>
+                    <option value="1.15">1.15x Brisk Advisory</option>
+                    <option value="1.25">1.25x Fast Review</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">
+                  Optional Advisory Question or Focus
+                </label>
+                <Input
+                  placeholder="Optional: e.g., Focus on capital expenditure numbers, adoption risks, and client rollout timelines"
+                  value={briefingSettings.focusPrompt ?? ""}
+                  data-testid="briefing-focus-input"
+                  onChange={(e) =>
+                    setBriefingSettings((b) => ({ ...b, focusPrompt: e.target.value }))
+                  }
+                />
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-border/60 pt-4">
+                <p className="text-xs text-muted-foreground">
+                  Produces all 6 structured sections with verifiable page citations and explicit missing-evidence callouts. Edit before audio synthesis.
+                </p>
+                <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    disabled={
+                      !hasDocuments ||
+                      !ttsOnline ||
+                      isJobRunning ||
+                      isBriefingScriptLoading ||
+                      Boolean(busyMessage)
+                    }
+                    data-testid="generate-briefing-audio-direct-btn"
+                    onClick={() => handleStartDirectMp3Generation("briefing", false)}
+                    className="rounded-full"
+                  >
+                    <Play className="h-4 w-4" />
+                    Direct to MP3
+                  </Button>
+                  <Button
+                    type="button"
+                    size="lg"
+                    disabled={
+                      !hasDocuments ||
+                      isJobRunning ||
+                      isBriefingScriptLoading ||
+                      Boolean(busyMessage)
+                    }
+                    data-testid="generate-briefing-script-btn"
+                    onClick={handleGenerateBriefingScript}
+                    className="w-full sm:w-auto rounded-full px-7 font-semibold shadow-[0_8px_24px_-6px_hsl(var(--primary)/0.5)]"
+                  >
+                    {isBriefingScriptLoading ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Drafting Cited Briefing…
+                      </>
+                    ) : (
+                      <>
+                        <Edit3 className="h-4 w-4" />
+                        Generate &amp; Review Script
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : mode === "verbatim" ? (
             <div className="rounded-xl border border-border bg-secondary/20 p-5 space-y-5">
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="space-y-1.5">
@@ -1268,6 +1561,24 @@ export default function StudioAppPage() {
           </Card>
         )}
       </div>
+
+      {/* Research Briefing Script & Citation Editor */}
+      {mode === "briefing" && project?.briefingScript && (
+        <BriefingScriptEditor
+          briefing={project.briefingScript}
+          onChange={(updated) =>
+            setProject((prev) => (prev ? { ...prev, briefingScript: updated } : prev))
+          }
+          onSave={handleSaveBriefingScript}
+          onRegenerateWhole={handleGenerateBriefingScript}
+          onRegenerateSection={handleRegenerateBriefingSection}
+          onGenerateAudio={() => handleStartDirectMp3Generation("briefing", true)}
+          isSaving={isBriefingSaving}
+          isRegenerating={isBriefingScriptLoading}
+          regeneratingSectionId={regeneratingSectionId}
+          isGeneratingAudio={isJobRunning}
+        />
+      )}
 
       {/* Optional Post-Generation Script Editor (only shown if user clicks 'Edit Dialogue & Re-Render') */}
       {showAdvancedScriptEditor && project?.podcastScript && (

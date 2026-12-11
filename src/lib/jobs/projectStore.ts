@@ -5,9 +5,18 @@ import {
   AssembledChapterTimestamp,
   AssembledSpeakerInfo,
   AssembledTranscriptSegment,
+  assembleBriefingAudio,
   assemblePodcastAudio,
   assembleVerbatimAudio,
 } from "../audio/assembler";
+import { generateResearchBriefingScript } from "../briefing/briefingEngine";
+import {
+  BriefingClaimCitation,
+  BriefingSettings,
+  BriefingSourceItem,
+  DEFAULT_BRIEFING_SETTINGS,
+  ResearchBriefingScript,
+} from "../briefing/types";
 import { CanonicalDocument } from "../canonical/types";
 import {
   deleteProjectFiles,
@@ -41,7 +50,7 @@ export type AudioJobStatus =
 export interface CompletedEpisodePayload {
   jobId: string;
   projectId: string;
-  mode: "verbatim" | "podcast";
+  mode: "verbatim" | "podcast" | "briefing";
   title: string;
   subtitle: string;
   createdAt: string;
@@ -52,6 +61,13 @@ export interface CompletedEpisodePayload {
   transcriptSegments: AssembledTranscriptSegment[];
   speakers: AssembledSpeakerInfo[];
   compression?: PodcastCompressionInfo;
+  briefingMetadata?: {
+    sourceInventory: BriefingSourceItem[];
+    verifiedCitations: BriefingClaimCitation[];
+    unverifiedOrMissingNotes: string[];
+    wordCount: number;
+    estimatedDurationMinutes: number;
+  };
   verbatimVerification?: {
     documentCount: number;
     totalPages: number;
@@ -65,7 +81,7 @@ export interface CompletedEpisodePayload {
 export interface AudioGenerationJob {
   id: string;
   projectId: string;
-  mode: "verbatim" | "podcast";
+  mode: "verbatim" | "podcast" | "briefing";
   status: AudioJobStatus;
   progressPercent: number;
   completedSegments: number;
@@ -84,6 +100,7 @@ export interface EphemeralProject {
   expiresAt: string;
   documents: CanonicalDocument[];
   podcastScript?: PodcastScript;
+  briefingScript?: ResearchBriefingScript;
   jobs: Record<string, AudioGenerationJob>;
 }
 
@@ -206,11 +223,12 @@ export async function deleteProjectWorkspace(projectId: string): Promise<boolean
  */
 export async function startAudioGenerationJob(params: {
   projectId: string;
-  mode: "verbatim" | "podcast";
+  mode: "verbatim" | "podcast" | "briefing";
   voiceId?: string;
   speed?: number;
   customTitle?: string;
   podcastSettings?: PodcastGenerationSettings;
+  briefingSettings?: BriefingSettings;
   useExistingScript?: boolean;
   awaitCompletion?: boolean;
   ttsClient?: TTSClient;
@@ -228,6 +246,10 @@ export async function startAudioGenerationJob(params: {
     (!params.useExistingScript || !project.podcastScript) &&
     (Boolean(params.podcastSettings) || !project.podcastScript);
 
+  const shouldGenerateFreshBriefing =
+    params.mode === "briefing" &&
+    (!params.useExistingScript || !project.briefingScript);
+
   const jobId = crypto.randomUUID();
   acquireGenerationJobSlot(jobId);
 
@@ -236,13 +258,16 @@ export async function startAudioGenerationJob(params: {
     id: jobId,
     projectId: project.id,
     mode: params.mode,
-    status: shouldGenerateFreshScript ? "scripting" : "queued",
+    status:
+      shouldGenerateFreshScript || shouldGenerateFreshBriefing ? "scripting" : "queued",
     progressPercent: 4,
     completedSegments: 0,
     totalSegments: 0,
-    message: shouldGenerateFreshScript
-      ? "Analyzing document sections and writing faithful podcast dialogue…"
-      : "Preparing deterministic speech chunks…",
+    message: shouldGenerateFreshBriefing
+      ? "Extracting findings, counterarguments, and source references…"
+      : shouldGenerateFreshScript
+        ? "Analyzing document sections and writing faithful podcast dialogue…"
+        : "Preparing speech synthesis segments…",
     createdAt: now,
     updatedAt: now,
   };
@@ -328,6 +353,104 @@ export async function startAudioGenerationJob(params: {
           j.completedSegments = plan.segments.length;
           j.totalSegments = plan.segments.length;
           j.message = "Verbatim MP3 episode ready.";
+          j.episode = episode;
+          j.updatedAt = new Date().toISOString();
+        });
+      } else if (params.mode === "briefing") {
+        let activeBriefing = currentProj.briefingScript;
+
+        if (shouldGenerateFreshBriefing) {
+          const effectiveSettings: BriefingSettings = {
+            ...DEFAULT_BRIEFING_SETTINGS,
+            ...(params.briefingSettings ?? {}),
+          };
+
+          activeBriefing = await generateResearchBriefingScript({
+            documents: currentProj.documents,
+            settings: effectiveSettings,
+            onProgress: async ({ message, percent }) => {
+              await mutateProject(project.id, (p) => {
+                const j = p.jobs[jobId];
+                if (!j) return;
+                j.status = "scripting";
+                j.progressPercent = percent;
+                j.message = message;
+                j.updatedAt = new Date().toISOString();
+              });
+            },
+          });
+
+          await mutateProject(project.id, (p) => {
+            p.briefingScript = activeBriefing;
+          });
+        }
+
+        if (!activeBriefing) {
+          throw new Error("Generate and review a research briefing script first.");
+        }
+
+        const synthBasePct = shouldGenerateFreshBriefing ? 38 : 6;
+        const synthSpanPct = shouldGenerateFreshBriefing ? 55 : 86;
+
+        const assembled = await assembleBriefingAudio({
+          briefing: activeBriefing,
+          outputMp3Path,
+          ttsClient: params.ttsClient,
+          onProgress: async (info) => {
+            const pct =
+              info.stage === "assembling"
+                ? 96
+                : Math.min(
+                    93,
+                    synthBasePct +
+                      Math.round(
+                        (info.completedSegments / Math.max(1, info.totalSegments)) *
+                          synthSpanPct
+                      )
+                  );
+            await mutateProject(project.id, (p) => {
+              const j = p.jobs[jobId];
+              if (!j) return;
+              j.status = info.stage;
+              j.progressPercent = pct;
+              j.completedSegments = info.completedSegments;
+              j.totalSegments = info.totalSegments;
+              j.message = info.message;
+              j.updatedAt = new Date().toISOString();
+            });
+          },
+        });
+
+        const episode: CompletedEpisodePayload = {
+          jobId,
+          projectId: project.id,
+          mode: "briefing",
+          title: activeBriefing.title,
+          subtitle: activeBriefing.subtitle,
+          createdAt: new Date().toISOString(),
+          mp3Filename,
+          fileSizeBytes: assembled.fileSizeBytes,
+          durationSec: assembled.durationSec,
+          chapters: assembled.chapters,
+          transcriptSegments: assembled.transcriptSegments,
+          speakers: assembled.speakers,
+          briefingMetadata: {
+            sourceInventory: activeBriefing.sourceInventory,
+            verifiedCitations: activeBriefing.verifiedCitations,
+            unverifiedOrMissingNotes: activeBriefing.unverifiedOrMissingNotes,
+            wordCount: activeBriefing.wordCount,
+            estimatedDurationMinutes: activeBriefing.estimatedDurationMinutes,
+          },
+        };
+
+        await mutateProject(project.id, (p) => {
+          const j = p.jobs[jobId];
+          if (!j) return;
+          j.status = "completed";
+          j.progressPercent = 100;
+          j.completedSegments = assembled.transcriptSegments.length;
+          j.totalSegments = assembled.transcriptSegments.length;
+          j.message = "Source-backed research briefing MP3 ready.";
           j.episode = episode;
           j.updatedAt = new Date().toISOString();
         });

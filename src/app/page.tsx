@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { HeroInteractiveDemo } from "@/components/landing/HeroInteractiveDemo";
+import { PilotSignupSection } from "@/components/landing/PilotSignupSection";
 
 const FORMATS = [
   "PDF",
@@ -59,24 +60,25 @@ const FAQS = [
 export default function LandingPage() {
   return (
     <div className="flex flex-col bg-background">
-      {/* Hero Section — Airy Bright White with Cluely-inspired editorial typography & instant interactive demo */}
+      {/* Hero Section — Clean Editorial Landing + Instant Sample Briefing Player */}
       <section className="hero-atmosphere border-b border-border/70 pt-14 pb-20 sm:pt-20 sm:pb-24">
         <div className="container space-y-12">
           <div className="mx-auto max-w-3xl text-center space-y-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-background/90 px-3.5 py-1.5 text-xs font-medium text-muted-foreground shadow-xs">
               <span className="h-2 w-2 rounded-full bg-primary" />
-              <span>Universal Document-to-Audio Engine • Local Kokoro-82M TTS</span>
+              <span>Private Audio Briefings for Consultants &amp; Advisory Teams</span>
             </div>
 
-            <h1 className="font-editorial text-5xl sm:text-6xl lg:text-[68px] font-normal tracking-[-0.025em] text-foreground leading-[1.06]">
-              Read nothing.
-              <br />
-              <span className="italic text-primary">Hear every document.</span>
+            <h1 className="font-editorial text-4xl sm:text-6xl lg:text-[64px] font-normal tracking-[-0.025em] text-foreground leading-[1.08]">
+              Turn your research backlog into a{" "}
+              <span className="italic text-primary">source-backed audio briefing.</span>
             </h1>
 
-            <p className="mx-auto max-w-xl text-base sm:text-lg text-muted-foreground leading-relaxed">
-              Drop any PDF, scan, book, or report. Listen word for word with zero AI
-              rewriting—or turn your reading backlog into a 2-host podcast you edit first.
+            <p className="mx-auto max-w-2xl text-base sm:text-lg text-muted-foreground leading-relaxed">
+              Upload reports, articles, PDFs, or research documents. Get a 10–15 minute
+              single-narrator briefing covering what matters, why it matters, conflicting
+              evidence, and what deserves scrutiny—with traceable page citations back to the
+              original sources.
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
@@ -86,7 +88,7 @@ export default function LandingPage() {
                 className="w-full sm:w-auto rounded-full bg-primary hover:bg-primary/90 text-primary-foreground px-7 h-12 text-sm sm:text-base font-semibold shadow-[0_10px_30px_-8px_hsl(var(--primary)/0.55)]"
               >
                 <Link href="/app" data-testid="hero-upload-cta">
-                  Upload a Document — Free
+                  Open Briefing Studio — Free
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </Button>
@@ -97,12 +99,14 @@ export default function LandingPage() {
                 size="lg"
                 className="w-full sm:w-auto rounded-full bg-background hover:bg-secondary px-6 h-12 text-sm sm:text-base font-medium"
               >
-                <a href="#demo">Hear 2-Host Sample Below</a>
+                <a href="#pilot" data-testid="hero-pilot-cta">
+                  Join $49 First-Month Pilot
+                </a>
               </Button>
             </div>
           </div>
 
-          {/* Instant Interactive Product Window (Real Kokoro-82M Podcast & Verbatim Audio) */}
+          {/* Instant Interactive Product Window (Sample Research Briefing, Podcast & Verbatim Audio) */}
           <HeroInteractiveDemo />
         </div>
       </section>
@@ -128,31 +132,117 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* Two Completely Separate Engines — Crisp Capto-style side-by-side comparison */}
+      {/* Three Distinct Audio Pipelines */}
       <section id="modes" className="py-20 sm:py-24 border-b border-border/70 bg-background">
         <div className="container space-y-12">
           <div className="max-w-2xl space-y-3">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">
-              Two Pipelines, Zero Compromise
+              Three Purpose-Built Modes
             </p>
             <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">
-              Faithful word-for-word reading, or an editable 2-host podcast.
+              Source-cited briefings, editable 2-host podcasts, or exact verbatim reading.
             </h2>
             <p className="text-base text-muted-foreground leading-relaxed">
-              Most AI tools shove every file through a summarizer that skips passages or
-              refuses specialized topics. Hearloom keeps Verbatim Reading 100% separate
-              from Podcast Mode.
+              Choose the right format for each client engagement: verify every claim in a
+              single-narrator Research Briefing, explore documents as a 2-host dialogue, or read
+              word for word with zero LLM rewriting.
             </p>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-2">
-            {/* Mode 1 Card */}
-            <div className="rounded-3xl border border-border bg-card p-7 sm:p-8 shadow-[0_8px_30px_-14px_rgba(15,23,42,0.08)] flex flex-col justify-between space-y-6">
+          <div className="grid gap-6 lg:grid-cols-3">
+            {/* Mode 1: Research Briefing */}
+            <div className="rounded-3xl border-2 border-primary/40 bg-primary/[0.03] p-7 shadow-[0_14px_40px_-14px_rgba(91,70,246,0.18)] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 border border-primary/25 px-3 py-1 text-xs font-semibold text-primary">
+                    <FileText className="h-3.5 w-3.5" />
+                    Default • Research Briefing
+                  </span>
+                  <span className="text-xs font-mono text-primary">1 NARRATOR</span>
+                </div>
+
+                <h3 className="text-2xl font-bold tracking-tight text-foreground">
+                  Source-Backed Audio Briefing
+                </h3>
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  Structured 10–15 min advisory briefs with Executive Summary, Key Findings,
+                  Implications, Counterarguments, Missing Evidence, and Source References.
+                </p>
+
+                <ul className="space-y-2.5 pt-2 text-sm text-foreground/90">
+                  {[
+                    "Single professional narrator avoids forced AI banter",
+                    "Preserves exact numbers, dates, and conflicting findings",
+                    "Flags invented citations & explicitly notes missing evidence",
+                    "Editable script + Markdown transcript + downloadable MP3",
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-2.5">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+                        <Check className="h-3 w-3" />
+                      </span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <Button asChild className="w-full rounded-full h-11 font-semibold">
+                <Link href="/app">
+                  Draft a Research Briefing <ArrowRight className="h-4 w-4" />
+                </Link>
+              </Button>
+            </div>
+
+            {/* Mode 2 Card */}
+            <div className="rounded-3xl border border-border bg-card p-7 shadow-[0_8px_30px_-14px_rgba(15,23,42,0.08)] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary border border-border px-3 py-1 text-xs font-semibold text-foreground">
+                    <Mic2 className="h-3.5 w-3.5 text-primary" />
+                    Podcast Mode
+                  </span>
+                  <span className="text-xs font-mono text-muted-foreground">2 HOSTS</span>
+                </div>
+
+                <h3 className="text-2xl font-bold tracking-tight text-foreground">
+                  2-Host Podcast Studio
+                </h3>
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  Turn one or multiple docs into a conversational walkthrough between two
+                  distinct voices—with full chapter and dialogue editing.
+                </p>
+
+                <ul className="space-y-2.5 pt-2 text-sm text-foreground/90">
+                  {[
+                    "Quick (~5m), Standard (~12m), or Deep Dive (~25m) presets",
+                    "Walks through source points from the author's perspective",
+                    "Edit lines, swap speakers, or regenerate individual chapters",
+                    "Distinct speaker voices merged cleanly via FFmpeg",
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-2.5">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                        <Check className="h-3 w-3" />
+                      </span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <Button asChild variant="outline" className="w-full rounded-full h-11 font-semibold">
+                <Link href="/app">
+                  Create a Podcast Episode <ArrowRight className="h-4 w-4" />
+                </Link>
+              </Button>
+            </div>
+
+            {/* Mode 3 Card */}
+            <div className="rounded-3xl border border-border bg-card p-7 shadow-[0_8px_30px_-14px_rgba(15,23,42,0.08)] flex flex-col justify-between space-y-6">
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-600/20 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400">
                     <BookOpen className="h-3.5 w-3.5" />
-                    Mode 1 • Authoritative Source
+                    Verbatim Source
                   </span>
                   <span className="text-xs font-mono text-muted-foreground">ZERO LLM</span>
                 </div>
@@ -165,7 +255,7 @@ export default function LandingPage() {
                   sanitizing, no silent truncation—just continuous audio across every page.
                 </p>
 
-                <ul className="space-y-3 pt-2 text-sm text-foreground/90">
+                <ul className="space-y-2.5 pt-2 text-sm text-foreground/90">
                   {[
                     "No LLM anywhere in the verbatim text pipeline",
                     "Zero subject-matter censorship, rewriting, or omission",
@@ -185,49 +275,6 @@ export default function LandingPage() {
               <Button asChild variant="outline" className="w-full rounded-full h-11 font-semibold">
                 <Link href="/app">
                   Open Verbatim Reader <ArrowRight className="h-4 w-4" />
-                </Link>
-              </Button>
-            </div>
-
-            {/* Mode 2 Card */}
-            <div className="rounded-3xl border border-primary/30 bg-primary/[0.025] p-7 sm:p-8 shadow-[0_12px_36px_-14px_rgba(91,70,246,0.14)] flex flex-col justify-between space-y-6">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 border border-primary/20 px-3 py-1 text-xs font-semibold text-primary">
-                    <Mic2 className="h-3.5 w-3.5" />
-                    Mode 2 • AI Adaptation
-                  </span>
-                  <span className="text-xs font-mono text-primary">EDITABLE SCRIPT</span>
-                </div>
-
-                <h3 className="text-2xl font-bold tracking-tight text-foreground">
-                  2-Host Podcast Studio
-                </h3>
-                <p className="text-sm text-muted-foreground leading-relaxed">
-                  Turn one or multiple research docs into an engaging conversation between
-                  two distinct Kokoro voices—with full script control before audio builds.
-                </p>
-
-                <ul className="space-y-3 pt-2 text-sm text-foreground/90">
-                  {[
-                    "Quick (~5m), Standard (~12m), or Deep Dive (~25m) presets",
-                    "Preserves exact numbers, dates, caveats, and source citations",
-                    "Edit lines, swap speakers, or regenerate individual chapters",
-                    "Distinct Kokoro-82M voices merged via FFmpeg with chapters",
-                  ].map((item) => (
-                    <li key={item} className="flex items-start gap-2.5">
-                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-                        <Check className="h-3 w-3" />
-                      </span>
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <Button asChild className="w-full rounded-full h-11 font-semibold">
-                <Link href="/app">
-                  Create a Podcast Episode <ArrowRight className="h-4 w-4" />
                 </Link>
               </Button>
             </div>
@@ -284,6 +331,9 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+
+      {/* Consultant Pilot Offer & Simple Signup */}
+      <PilotSignupSection />
 
       {/* Clean Accordion FAQ + Crisp CTA */}
       <section id="faq" className="py-20 sm:py-24 bg-background">

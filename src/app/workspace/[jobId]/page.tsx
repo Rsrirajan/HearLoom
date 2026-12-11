@@ -4,10 +4,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
+  CheckCircle2,
   Clock,
   Download,
+  FileText,
   Info,
   ListMusic,
   Loader2,
@@ -139,6 +142,62 @@ export default function AudioWorkspacePage() {
         </Button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {episode.mode === "briefing" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="workspace-download-transcript"
+              onClick={() => {
+                const mdLines: string[] = [
+                  `# ${episode.title}`,
+                  episode.subtitle ? `_${episode.subtitle}_` : "",
+                  "",
+                  "## Source Documents",
+                  ...(episode.briefingMetadata?.sourceInventory.map(
+                    (src) =>
+                      `- **${src.filename}** (${src.totalPages} page(s), ${src.wordCount.toLocaleString()} words${
+                        src.failedPages.length > 0
+                          ? `, failed pages: ${src.failedPages.join(", ")}`
+                          : ""
+                      })`
+                  ) ?? []),
+                  "",
+                  ...(episode.briefingMetadata?.unverifiedOrMissingNotes.length
+                    ? [
+                        "## Uncertainties & Missing Evidence Notes",
+                        ...episode.briefingMetadata.unverifiedOrMissingNotes.map((n) => `- ${n}`),
+                        "",
+                      ]
+                    : []),
+                  "## Briefing Transcript & Source References",
+                ];
+
+                for (const ch of episode.chapters) {
+                  mdLines.push("", `### ${ch.title}`);
+                  const segs = episode.transcriptSegments.filter((s) => s.chapterId === ch.id);
+                  for (const seg of segs) {
+                    const refs =
+                      seg.sourceReferences && seg.sourceReferences.length > 0
+                        ? ` [${seg.sourceReferences.join("; ")}]`
+                        : "";
+                    mdLines.push("", `[${formatDuration(seg.startTimeSec)}] ${seg.text}${refs}`);
+                  }
+                }
+
+                const blob = new Blob([mdLines.join("\n")], { type: "text/markdown;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${episode.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-briefing.md`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Download Transcript (.md)
+            </Button>
+          )}
           <Button asChild variant="outline" size="sm">
             <a
               href={`/api/jobs/${episode.jobId}/audio?download=1`}
@@ -171,6 +230,11 @@ export default function AudioWorkspacePage() {
               <BookOpen className="h-3.5 w-3.5" />
               Authoritative Verbatim Reading (Zero LLM)
             </Badge>
+          ) : episode.mode === "briefing" ? (
+            <Badge variant="default" className="gap-1">
+              <FileText className="h-3.5 w-3.5" />
+              Research Briefing · Single Narrator
+            </Badge>
           ) : (
             <Badge variant="default" className="gap-1">
               <Mic2 className="h-3.5 w-3.5" />
@@ -198,6 +262,43 @@ export default function AudioWorkspacePage() {
           <div className="rounded-xl border border-primary/25 bg-primary/5 px-4 py-3 text-xs text-muted-foreground flex items-start gap-2.5 max-w-3xl">
             <Info className="h-4 w-4 text-primary shrink-0 mt-0.5" />
             <span>{episode.compression.disclosureText}</span>
+          </div>
+        )}
+
+        {episode.mode === "briefing" && episode.briefingMetadata && (
+          <div className="grid gap-3 md:grid-cols-2 max-w-5xl pt-2">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs space-y-1.5">
+              <div className="flex items-center gap-1.5 font-semibold text-emerald-900">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                Source Inventory (
+                {episode.briefingMetadata.verifiedCitations.filter((c) => c.verifiedInSource).length}{" "}
+                verified citations)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {episode.briefingMetadata.sourceInventory.map((src) => (
+                  <span
+                    key={src.documentId}
+                    className="inline-flex items-center rounded-md bg-white border border-emerald-200 px-2 py-0.5 text-[11px] font-medium text-emerald-900"
+                  >
+                    {src.filename} · {src.totalPages}p
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {episode.briefingMetadata.unverifiedOrMissingNotes.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950 space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <AlertTriangle className="h-4 w-4 text-amber-600" />
+                  Uncertainties &amp; Missing Evidence Notes
+                </div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                  {episode.briefingMetadata.unverifiedOrMissingNotes.slice(0, 4).map((note, idx) => (
+                    <li key={idx}>{note}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -292,7 +393,9 @@ export default function AudioWorkspacePage() {
                 <CardTitle className="text-base">
                   {episode.mode === "verbatim"
                     ? "Synchronized Verbatim Source Transcript"
-                    : "Synchronized Podcast Script & Dialogue"}
+                    : episode.mode === "briefing"
+                      ? "Synchronized Briefing Transcript & Source References"
+                      : "Synchronized Podcast Script & Dialogue"}
                 </CardTitle>
                 <span className="text-xs text-muted-foreground">
                   Click any passage to jump audio
@@ -355,6 +458,18 @@ export default function AudioWorkspacePage() {
                             <p className="text-sm text-foreground/95 leading-relaxed">
                               {seg.text}
                             </p>
+                            {seg.sourceReferences && seg.sourceReferences.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {seg.sourceReferences.map((ref, refIdx) => (
+                                  <span
+                                    key={refIdx}
+                                    className="inline-flex items-center rounded-md border border-primary/25 bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-primary"
+                                  >
+                                    {ref}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </button>
                         );
                       })}

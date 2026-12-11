@@ -4,9 +4,10 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { getAppConfig } from "../config";
+import { ResearchBriefingScript } from "../briefing/types";
 import { PodcastScript } from "../podcast/types";
 import { defaultTTSClient, TTSClient } from "../tts-client/ttsClient";
-import { VerbatimReadingPlan } from "../verbatim/verbatimPipeline";
+import { splitBlockDeterministically, VerbatimReadingPlan } from "../verbatim/verbatimPipeline";
 
 const execFileAsync = promisify(execFile);
 
@@ -31,6 +32,7 @@ export interface AssembledTranscriptSegment {
   startTimeSec: number;
   endTimeSec: number;
   pageNumber?: number;
+  sourceReferences?: string[];
 }
 
 export interface AssembledSpeakerInfo {
@@ -133,6 +135,7 @@ interface InternalSegmentSpec {
   text: string;
   pauseAfterMs: number;
   pageNumber?: number;
+  sourceReferences?: string[];
 }
 
 interface InternalChapterSpec {
@@ -214,6 +217,7 @@ async function synthesizeAndMergeToMp3(params: {
         startTimeSec,
         endTimeSec,
         pageNumber: seg.pageNumber,
+        sourceReferences: seg.sourceReferences,
       });
 
       const existingChapBounds = chapterTimeBounds.get(seg.chapterId);
@@ -413,6 +417,60 @@ export async function assemblePodcastAudio(params: {
       role: h.role === "lead" ? "Lead Host" : "Co-Host",
     })),
     speed: params.script.settings.speed ?? 1.0,
+    outputMp3Path: params.outputMp3Path,
+    ttsClient: params.ttsClient,
+    onProgress: params.onProgress,
+  });
+}
+
+export async function assembleBriefingAudio(params: {
+  briefing: ResearchBriefingScript;
+  outputMp3Path: string;
+  ttsClient?: TTSClient;
+  onProgress?: Parameters<typeof synthesizeAndMergeToMp3>[0]["onProgress"];
+}): Promise<AssembledEpisodeResult> {
+  const voiceId = params.briefing.settings.voiceId || "edge:en-US-AndrewMultilingualNeural";
+  const narratorName = params.briefing.settings.narratorName || "Senior Briefing Narrator";
+  const segments: InternalSegmentSpec[] = [];
+
+  for (const sec of params.briefing.sections) {
+    const trimmed = sec.spokenText.trim();
+    if (!trimmed) continue;
+
+    // Spoken section header cue for crisp executive briefing navigation
+    const chunks = splitBlockDeterministically(`${sec.title}. ${trimmed}`, 600);
+    chunks.forEach((chunkText, chunkIdx) => {
+      segments.push({
+        id: `${sec.id}-seg-${chunkIdx + 1}`,
+        chapterId: sec.id,
+        speakerId: "narrator",
+        speakerName: narratorName,
+        voiceId,
+        text: chunkText,
+        pauseAfterMs: chunkIdx === chunks.length - 1 ? 520 : 210,
+        sourceReferences: chunkIdx === 0 ? sec.sourceReferences : undefined,
+      });
+    });
+  }
+
+  return synthesizeAndMergeToMp3({
+    chapters: params.briefing.sections.map((sec, idx) => ({
+      id: sec.id,
+      orderIndex: idx,
+      title: sec.title,
+      summary: sec.keyPoints[0] ?? sec.missingEvidenceNotes[0] ?? undefined,
+      sourceReferences: sec.sourceReferences,
+    })),
+    segments,
+    speakers: [
+      {
+        speakerId: "narrator",
+        speakerName: narratorName,
+        voiceId,
+        role: "Single Research Briefing Narrator",
+      },
+    ],
+    speed: params.briefing.settings.speed ?? 1.0,
     outputMp3Path: params.outputMp3Path,
     ttsClient: params.ttsClient,
     onProgress: params.onProgress,
