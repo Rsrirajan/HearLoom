@@ -25,6 +25,7 @@ export function PilotSignupSection() {
   const [acknowledged, setAcknowledged] = useState(false);
 
   const [paymentUrl, setPaymentUrl] = useState<string | null>(null);
+  const [signupAvailable, setSignupAvailable] = useState(false);
   const [offer, setOffer] = useState<PilotOfferInfo>({
     priceUsd: 49,
     billingLabel: "First-month pilot",
@@ -48,6 +49,7 @@ export function PilotSignupSection() {
       .then((data) => {
         if (data?.offer) setOffer(data.offer);
         if (data?.paymentUrl) setPaymentUrl(data.paymentUrl);
+        setSignupAvailable(Boolean(data?.signupAvailable));
       })
       .catch(() => undefined);
   }, []);
@@ -101,7 +103,7 @@ export function PilotSignupSection() {
               Consultant &amp; Advisory Pilot
             </Badge>
             <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">
-              4 custom research briefings for ${offer.priceUsd}/mo
+              4 custom research briefings for ${offer.priceUsd} in the first month
             </h2>
             <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
               Built for {offer.targetSegment.toLowerCase()}. Send your backlog of PDFs, industry
@@ -142,7 +144,8 @@ export function PilotSignupSection() {
               <span>
                 <strong>Pilot Data Notice:</strong> Use public or client-approved documents for pilot
                 runs. Uploaded text may be sent to configured third-party AI/speech services and is
-                auto-deleted under temporary retention settings.
+                processed in temporary workspaces. Use the Studio's Delete Temp Data control
+                when finished; hosted serverless storage should not be treated as an archive.
               </span>
             </div>
           </div>
@@ -197,8 +200,9 @@ export function PilotSignupSection() {
                     Request Pilot Access (${offer.priceUsd} First Month)
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Tell us your advisory focus. After submitting, proceed to the Stripe pilot link
-                    or manual activation.
+                    {signupAvailable
+                      ? "Tell us your advisory focus. We will confirm manual activation and payment details."
+                      : "Pilot signup is temporarily unavailable while secure delivery is being configured."}
                   </p>
                 </div>
 
@@ -287,7 +291,7 @@ export function PilotSignupSection() {
                   <Button
                     type="submit"
                     size="lg"
-                    disabled={submitting}
+                    disabled={submitting || !signupAvailable}
                     data-testid="pilot-submit-btn"
                     className="rounded-full px-6 font-semibold"
                   >
@@ -304,16 +308,6 @@ export function PilotSignupSection() {
                     )}
                   </Button>
 
-                  {paymentUrl && (
-                    <a
-                      href={paymentUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs font-medium text-primary hover:underline inline-flex items-center gap-1"
-                    >
-                      Direct Stripe Checkout <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
                 </div>
               </form>
             )}

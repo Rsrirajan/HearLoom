@@ -23,7 +23,7 @@ export default function PrivacyPolicyPage() {
         <p className="text-sm text-muted-foreground leading-relaxed">
           Hearloom is engineered around ephemeral, privacy-preserving document processing. This
           Privacy Policy explains what information is processed when you use Hearloom, how
-          temporary files are automatically deleted, and when external inference or speech
+          temporary files are handled, and when external inference or speech
           services may receive text chunks. See also our{" "}
           <Link href="/terms" className="text-primary underline underline-offset-4">
             Terms of Service
@@ -50,12 +50,12 @@ export default function PrivacyPolicyPage() {
             session identifier stored in your browser&apos;s <code>sessionStorage</code>.
           </p>
           <p>
-            <strong>Automatic & Instant Deletion:</strong> Server-side cleanup routines
-            automatically purge expired project directories after the configured retention
-            window (default: 60 minutes via <code>TEMP_FILE_TTL_MINUTES</code>). You can also
-            permanently wipe your active workspace immediately at any time by clicking{" "}
-            <strong>Delete Temp Data</strong> in the Studio or{" "}
-            <strong>Delete Episode Data</strong> in the Audio Workspace.
+            <strong>Temporary Storage & Deletion:</strong> The application checks for expired
+            project directories during requests after the configured retention window (default:
+            60 minutes via <code>TEMP_FILE_TTL_MINUTES</code>). On serverless hosting, storage
+            is instance-local and cleanup timing is not guaranteed. Click{" "}
+            <strong>Delete Temp Data</strong> in the Studio to request immediate removal of your
+            active workspace on the serving instance. Do not treat this storage as an archive.
           </p>
         </CardContent>
       </Card>

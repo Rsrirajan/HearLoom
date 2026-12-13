@@ -15,7 +15,7 @@ export function SiteFooter() {
               generate an editable two-host podcast episode.
             </p>
             <p className="text-xs text-muted-foreground">
-              No sign-up required. Runs 100% locally for free with Kokoro-82M + Ollama.
+              No sign-up required for the Studio. Hosted processing uses temporary server storage; local self-hosting is also available.
             </p>
           </div>
 

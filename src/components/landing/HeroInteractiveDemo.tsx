@@ -250,7 +250,7 @@ export function HeroInteractiveDemo() {
                 Live Kokoro-82M Instant Voice Test
               </h3>
               <p className="text-xs text-muted-foreground">
-                Type or paste up to 220 characters to synthesize live locally — zero API fees.
+                Type or paste up to 220 characters to try a voice when the speech service is available.
               </p>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -331,7 +331,7 @@ export function HeroInteractiveDemo() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Source References (5 Files)
+                    Illustrative Source References (5 Files)
                   </span>
                   <span className="text-[11px] font-medium text-primary">Page-Cited</span>
                 </div>
@@ -510,9 +510,6 @@ export function HeroInteractiveDemo() {
                           }`}
                         />
                         <span className="text-foreground">{turn.speakerName}</span>
-                        <span className="font-normal text-muted-foreground">
-                          ({turn.voiceId})
-                        </span>
                       </span>
                       <span className="text-[11px] tabular-nums text-muted-foreground">
                         {formatDuration(turn.startTimeSec)}
@@ -528,7 +525,7 @@ export function HeroInteractiveDemo() {
 
             <div className="flex items-center justify-between pt-1 border-t border-border/60 text-xs">
               <span className="text-muted-foreground">
-                Real Kokoro-82M audio generated locally — click any line to jump.
+                Preview excerpt (1:58) — click any line to jump. This sample illustrates the briefing format.
               </span>
               <Link
                 href="/app"

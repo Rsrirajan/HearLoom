@@ -639,7 +639,7 @@ export default function StudioAppPage() {
             Hearloom Audio Studio
           </h1>
           <p className="text-sm text-muted-foreground">
-            Upload or paste any document and convert straight to a downloadable MP3 — Verbatim or 2-Host Podcast.
+            Upload or paste documents for a Research Briefing, two-host Podcast, or Verbatim reading. Audio requires an online speech service.
           </p>
         </div>
 
@@ -650,7 +650,7 @@ export default function StudioAppPage() {
                 ttsOnline ? "bg-emerald-600" : "bg-amber-500"
               }`}
             />
-            Voices: {ttsOnline ? "Human Neural + Kokoro Ready" : "Offline"}
+            Speech: {ttsOnline ? "Ready" : "Unavailable"}
           </Badge>
 
           <Badge variant={llmConfigured ? "default" : "outline"} className="gap-1.5 py-1">
@@ -659,7 +659,7 @@ export default function StudioAppPage() {
 
           <Badge variant="secondary" className="gap-1 py-1">
             <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-            Auto-Delete: {status?.privacy.tempFileTtlMinutes ?? 60}m
+            Temp cleanup target: {status?.privacy.tempFileTtlMinutes ?? 60}m
           </Badge>
 
           {hasDocuments && (
@@ -678,6 +678,11 @@ export default function StudioAppPage() {
           )}
         </div>
       </div>
+      {status && !ttsOnline && (
+        <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-foreground">
+          {status.voices.length} voice options are shown for reference. Preview and MP3 generation require the speech service, which is currently unavailable.
+        </p>
+      )}
 
       {errorBanner && (
         <div

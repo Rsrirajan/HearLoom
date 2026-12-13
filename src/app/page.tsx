@@ -53,7 +53,7 @@ const FAQS = [
   },
   {
     q: "Are my personal files stored permanently?",
-    a: "No account is required and no personal files are stored permanently. Temporary workspaces automatically expire after 60 minutes (configurable) or can be deleted immediately with one click.",
+    a: "No account is required for Studio use. On a self-hosted server, temporary workspaces are eligible for cleanup after the configured retention window and can be deleted with the Studio control. Hosted serverless storage is temporary and cannot guarantee a fixed deletion time across instances. Avoid uploading confidential files until hosted storage is fully configured.",
   },
 ];
 
@@ -66,7 +66,7 @@ export default function LandingPage() {
           <div className="mx-auto max-w-3xl text-center space-y-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-background/90 px-3.5 py-1.5 text-xs font-medium text-muted-foreground shadow-xs">
               <span className="h-2 w-2 rounded-full bg-primary" />
-              <span>Private Audio Briefings for Consultants &amp; Advisory Teams</span>
+              <span>Audio Briefings for Consultants &amp; Advisory Teams</span>
             </div>
 
             <h1 className="font-editorial text-4xl sm:text-6xl lg:text-[64px] font-normal tracking-[-0.025em] text-foreground leading-[1.08]">
@@ -75,10 +75,9 @@ export default function LandingPage() {
             </h1>
 
             <p className="mx-auto max-w-2xl text-base sm:text-lg text-muted-foreground leading-relaxed">
-              Upload reports, articles, PDFs, or research documents. Get a 10–15 minute
-              single-narrator briefing covering what matters, why it matters, conflicting
-              evidence, and what deserves scrutiny—with traceable page citations back to the
-              original sources.
+              Upload reports, research papers, and documents. Get a concise professional
+              audio briefing, verify important claims against the original sources, and
+              listen while commuting, exercising, or working.
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
@@ -88,7 +87,7 @@ export default function LandingPage() {
                 className="w-full sm:w-auto rounded-full bg-primary hover:bg-primary/90 text-primary-foreground px-7 h-12 text-sm sm:text-base font-semibold shadow-[0_10px_30px_-8px_hsl(var(--primary)/0.55)]"
               >
                 <Link href="/app" data-testid="hero-upload-cta">
-                  Open Briefing Studio — Free
+                  Try the Briefing Studio
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </Button>
@@ -99,8 +98,8 @@ export default function LandingPage() {
                 size="lg"
                 className="w-full sm:w-auto rounded-full bg-background hover:bg-secondary px-6 h-12 text-sm sm:text-base font-medium"
               >
-                <a href="#pilot" data-testid="hero-pilot-cta">
-                  Join $49 First-Month Pilot
+                <a href="#demo" data-testid="hero-pilot-cta">
+                  Listen to a Sample
                 </a>
               </Button>
             </div>
@@ -313,8 +312,8 @@ export default function LandingPage() {
               },
               {
                 icon: Lock,
-                title: "Private & $0 Locally",
-                desc: "No account required. Ephemeral files auto-delete, and local Kokoro-82M + Ollama run with zero recurring API bills.",
+                title: "Local Self-Hosting Option",
+                desc: "Self-host Kokoro-82M and Ollama for local processing. Hosted processing depends on configured services and temporary server storage.",
               },
             ].map((item) => (
               <div

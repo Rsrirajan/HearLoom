@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import {
   createPilotSignup,
   getPilotPaymentUrl,
+  isPilotSignupAvailable,
   listPilotSignups,
   PILOT_OFFER,
   PilotSignupSchema,
@@ -15,13 +16,17 @@ export async function GET() {
   return NextResponse.json({
     offer: PILOT_OFFER,
     stripeCheckoutConfigured: Boolean(getPilotPaymentUrl()),
-    paymentUrl: getPilotPaymentUrl(),
+    signupAvailable: isPilotSignupAvailable(),
+    paymentUrl: isPilotSignupAvailable() ? getPilotPaymentUrl() : null,
     signupCount: existing.length,
   });
 }
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isPilotSignupAvailable()) {
+      return NextResponse.json({ error: "Pilot signup is temporarily unavailable. Please check back soon." }, { status: 503 });
+    }
     const body = await req.json().catch(() => null);
     const parsed = PilotSignupSchema.parse(body);
     const { record, paymentUrl } = await createPilotSignup(parsed);

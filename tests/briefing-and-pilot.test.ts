@@ -97,14 +97,14 @@ describe("Hearloom Research Briefing Mode, Attribution Validation, Failure Paths
       rawPages: [
         {
           pageNumber: 1,
-          status: "completed",
-          extractionMethod: "pdfjs",
+          status: "complete",
+          extractionMethod: "native_text",
           blocks: [{ type: "paragraph", text: "Battery costs dropped 89 percent to $115/kWh." }],
         },
         {
           pageNumber: 2,
-          status: "completed",
-          extractionMethod: "pdfjs",
+          status: "complete",
+          extractionMethod: "native_text",
           blocks: [{ type: "paragraph", text: "Permitting queues now average 46 months." }],
         },
       ],
@@ -158,8 +158,8 @@ describe("Hearloom Research Briefing Mode, Attribution Validation, Failure Paths
       rawPages: [
         {
           pageNumber: 1,
-          status: "completed",
-          extractionMethod: "tesseract_ocr",
+          status: "complete",
+          extractionMethod: "ocr",
           blocks: [
             {
               type: "paragraph",
@@ -170,7 +170,7 @@ describe("Hearloom Research Briefing Mode, Attribution Validation, Failure Paths
         {
           pageNumber: 2,
           status: "failed",
-          extractionMethod: "tesseract_ocr",
+          extractionMethod: "ocr",
           errorMessage: "Unreadable scan",
           blocks: [],
         },
@@ -264,7 +264,7 @@ describe("Hearloom Research Briefing Mode, Attribution Validation, Failure Paths
         {
           pageNumber: 1,
           status: "failed",
-          extractionMethod: "pdfjs",
+          extractionMethod: "native_text",
           errorMessage: "Blank page",
           blocks: [],
         },
@@ -446,5 +446,32 @@ describe("Hearloom Research Briefing Mode, Attribution Validation, Failure Paths
     expect(listRes.status).toBe(200);
     const listJson = await listRes.json();
     expect(listJson.signupCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("keeps the hosted pilot form closed until durable lead delivery is configured", async () => {
+    const priorVercel = process.env.VERCEL;
+    const priorWebhook = process.env.PILOT_SIGNUP_WEBHOOK_URL;
+    const priorPayment = process.env.PILOT_STRIPE_PAYMENT_URL;
+    try {
+      process.env.VERCEL = "1";
+      delete process.env.PILOT_SIGNUP_WEBHOOK_URL;
+      process.env.PILOT_STRIPE_PAYMENT_URL = "https://example.com/test-checkout";
+      const status = await (await getPilotRoute()).json();
+      expect(status.signupAvailable).toBe(false);
+      expect(status.paymentUrl).toBeNull();
+      const req = new NextRequest("http://localhost:3000/api/pilot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect((await postPilotRoute(req)).status).toBe(503);
+    } finally {
+      if (priorVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = priorVercel;
+      if (priorWebhook === undefined) delete process.env.PILOT_SIGNUP_WEBHOOK_URL;
+      else process.env.PILOT_SIGNUP_WEBHOOK_URL = priorWebhook;
+      if (priorPayment === undefined) delete process.env.PILOT_STRIPE_PAYMENT_URL;
+      else process.env.PILOT_STRIPE_PAYMENT_URL = priorPayment;
+    }
   });
 });

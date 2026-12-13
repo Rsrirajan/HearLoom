@@ -47,6 +47,16 @@ export function getPilotPaymentUrl(): string | null {
   return url;
 }
 
+export function isPilotSignupAvailable(): boolean {
+  const webhook = process.env.PILOT_SIGNUP_WEBHOOK_URL?.trim();
+  if (!webhook) return !process.env.VERCEL;
+  try {
+    return new URL(webhook).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export async function listPilotSignups(): Promise<PilotSignupRecord[]> {
   try {
     const raw = await fs.readFile(getPilotStorePath(), "utf-8");
@@ -62,6 +72,30 @@ export async function createPilotSignup(input: PilotSignupInput): Promise<{
   paymentUrl: string | null;
 }> {
   const validated = PilotSignupSchema.parse(input);
+  const webhookUrl = process.env.PILOT_SIGNUP_WEBHOOK_URL?.trim();
+  if (webhookUrl) {
+    if (!webhookUrl.startsWith("https://")) throw new Error("Pilot signup webhook must use HTTPS.");
+    const record: PilotSignupRecord = {
+      ...validated,
+      id: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+      status: "pending_activation",
+    };
+    const response = await fetch(webhookUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(process.env.PILOT_SIGNUP_WEBHOOK_TOKEN
+          ? { Authorization: `Bearer ${process.env.PILOT_SIGNUP_WEBHOOK_TOKEN}` }
+          : {}),
+      },
+      body: JSON.stringify(record),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error("Pilot signup delivery failed. Please try again later.");
+    return { record, paymentUrl: getPilotPaymentUrl() };
+  }
+  if (process.env.VERCEL) throw new Error("Pilot signup is temporarily unavailable.");
   const storePath = getPilotStorePath();
   await fs.mkdir(path.dirname(storePath), { recursive: true });
 
